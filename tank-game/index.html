@@ -1,0 +1,578 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maze Tanks</title>
+<style>
+  :root { --bg:#d9d9d9; --panel:#ffffff; --ink:#222; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family: system-ui, sans-serif;
+         display:flex; flex-direction:column; align-items:center; padding:16px; }
+  canvas { background:#f4f4f4; box-shadow:0 2px 10px rgba(0,0,0,.25); max-width:100%; height:auto; }
+  #hud { display:flex; gap:24px; align-items:center; margin:10px 0; font-size:18px; font-weight:600; flex-wrap:wrap; justify-content:center; }
+  .score { display:flex; align-items:center; gap:8px; }
+  .swatch { width:18px; height:14px; border-radius:3px; display:inline-block; }
+  #controls { display:flex; gap:8px; flex-wrap:wrap; justify-content:center; }
+  button { font:inherit; font-size:14px; padding:6px 12px; border:1px solid #999; border-radius:6px; background:var(--panel); cursor:pointer; }
+  button:hover { background:#eee; }
+  #help { font-size:13px; color:#444; margin-top:10px; text-align:center; line-height:1.6; }
+  kbd { background:#fff; border:1px solid #aaa; border-radius:4px; padding:0 5px; font-size:12px; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud"></div>
+<div id="controls">
+  <button id="btnP2">Player 2: Human</button>
+  <button id="btnAim">Aim lines: On</button>
+  <button id="btnRound">New round</button>
+  <button id="btnReset">Reset scores</button>
+</div>
+<div id="help">
+  <b>Player 1 (red):</b> <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move &nbsp; <kbd>Q</kbd> or <kbd>Space</kbd> fire &nbsp;&nbsp;
+  <b>Player 2 (grey):</b> <kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> move &nbsp; <kbd>M</kbd> or <kbd>Enter</kbd> fire<br>
+  <kbd>B</kbd> toggle bot for player 2 &nbsp; <kbd>T</kbd> toggle aim lines &nbsp; <kbd>N</kbd> new round<br>
+  Bullets bounce off walls and can hit you too. 5 bullets max per tank. Last tank standing wins the round.
+</div>
+
+<script>
+"use strict";
+/* =========================================================
+   CONFIG — tweak the feel of the game here
+   ========================================================= */
+const CELL = 80, COLS = 9, ROWS = 6;   // maze grid
+const WALL = 4;                         // wall thickness (px)
+const MARGIN = 10;
+const W = COLS * CELL + 2 * MARGIN, H = ROWS * CELL + 2 * MARGIN;
+
+const TANK = {
+  length: 28, width: 22,     // body size
+  radius: 12,                // collision circle vs walls
+  speed: 120,                // forward px/s
+  backSpeed: 85,             // reverse px/s
+  turnSpeed: 3.4,            // rad/s
+  barrel: 18,                // barrel length from centre
+};
+const BULLET = {
+  radius: 3,
+  speed: 190,                // px/s
+  life: 9,                   // seconds before it disappears
+  maxPerTank: 5,
+  cooldown: 0.18,            // seconds between shots
+  step: 2,                   // physics sub-step (px) so bullets never tunnel through walls
+  selfSafeTime: 0.12,        // bullets can't hit their owner for this long after firing
+};
+const ROUND_END_DELAY = 2.5;
+const PLAYERS = [
+  { name: "Red",  color: "#d62020", dark: "#8a1010" },
+  { name: "Grey", color: "#555a60", dark: "#2c2f33" },
+];
+
+/* =========================================================
+   STATE
+   ========================================================= */
+const canvas = document.getElementById("game");
+canvas.width = W; canvas.height = H;
+const ctx = canvas.getContext("2d");
+
+const state = {
+  maze: null, walls: [], tanks: [], bullets: [], particles: [],
+  scores: PLAYERS.map(() => 0), roundOverTimer: -1, showAim: true, round: 0,
+};
+
+/* =========================================================
+   MAZE  (random depth-first maze + some extra openings for loops)
+   ========================================================= */
+function generateMaze() {
+  // h[r][c]: wall on TOP of cell (r,c), r = 0..ROWS ; v[r][c]: wall on LEFT of cell (r,c), c = 0..COLS
+  const h = [], v = [];
+  for (let r = 0; r <= ROWS; r++) h.push(new Array(COLS).fill(true));
+  for (let r = 0; r < ROWS; r++) v.push(new Array(COLS + 1).fill(true));
+
+  const seen = ROWS * COLS, visited = new Set();
+  const key = (c, r) => r * COLS + c;
+  const stack = [[rand(COLS), rand(ROWS)]];
+  visited.add(key(...stack[0]));
+  while (stack.length) {
+    const [c, r] = stack[stack.length - 1];
+    const nbrs = [[c, r - 1, "up"], [c, r + 1, "down"], [c - 1, r, "left"], [c + 1, r, "right"]]
+      .filter(([nc, nr]) => nc >= 0 && nr >= 0 && nc < COLS && nr < ROWS && !visited.has(key(nc, nr)));
+    if (!nbrs.length) { stack.pop(); continue; }
+    const [nc, nr, dir] = nbrs[rand(nbrs.length)];
+    removeWall(h, v, c, r, dir);
+    visited.add(key(nc, nr));
+    stack.push([nc, nr]);
+  }
+  // knock out extra interior walls so there are loops & open areas
+  const extra = Math.floor(seen * 0.3);
+  for (let i = 0; i < extra; i++) {
+    if (Math.random() < 0.5) { const r = 1 + rand(ROWS - 1), c = rand(COLS); h[r][c] = false; }
+    else { const r = rand(ROWS), c = 1 + rand(COLS - 1); v[r][c] = false; }
+  }
+  return { h, v };
+}
+function removeWall(h, v, c, r, dir) {
+  if (dir === "up") h[r][c] = false;
+  if (dir === "down") h[r + 1][c] = false;
+  if (dir === "left") v[r][c] = false;
+  if (dir === "right") v[r][c + 1] = false;
+}
+function canPass(c, r, dir) {
+  const { h, v } = state.maze;
+  if (dir === "up") return r > 0 && !h[r][c];
+  if (dir === "down") return r < ROWS - 1 && !h[r + 1][c];
+  if (dir === "left") return c > 0 && !v[r][c];
+  if (dir === "right") return c < COLS - 1 && !v[r][c + 1];
+  return false;
+}
+function buildWallRects(maze) {
+  const rects = [], t = WALL;
+  for (let r = 0; r <= ROWS; r++) for (let c = 0; c < COLS; c++)
+    if (maze.h[r][c]) rects.push({ x: MARGIN + c * CELL - t / 2, y: MARGIN + r * CELL - t / 2, w: CELL + t, h: t });
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c <= COLS; c++)
+    if (maze.v[r][c]) rects.push({ x: MARGIN + c * CELL - t / 2, y: MARGIN + r * CELL - t / 2, w: t, h: CELL + t });
+  return rects;
+}
+
+/* =========================================================
+   GEOMETRY HELPERS
+   ========================================================= */
+function rand(n) { return Math.floor(Math.random() * n); }
+function wrapAngle(a) { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }
+function cellOf(x, y) {
+  return [Math.min(COLS - 1, Math.max(0, Math.floor((x - MARGIN) / CELL))),
+          Math.min(ROWS - 1, Math.max(0, Math.floor((y - MARGIN) / CELL)))];
+}
+function cellCenter(c, r) { return [MARGIN + c * CELL + CELL / 2, MARGIN + r * CELL + CELL / 2]; }
+
+function circleHitsAnyWall(x, y, rad) {
+  for (const w of state.walls)
+    if (x + rad > w.x && x - rad < w.x + w.w && y + rad > w.y && y - rad < w.y + w.h) return true;
+  return false;
+}
+// push a circle out of all walls (used for tanks)
+function resolveCircleWalls(obj, rad) {
+  for (let iter = 0; iter < 4; iter++) {
+    let moved = false;
+    for (const w of state.walls) {
+      const cx = Math.max(w.x, Math.min(obj.x, w.x + w.w));
+      const cy = Math.max(w.y, Math.min(obj.y, w.y + w.h));
+      let dx = obj.x - cx, dy = obj.y - cy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < rad * rad) {
+        let d = Math.sqrt(d2);
+        if (d < 1e-6) { dx = 0; dy = -1; d = 1; }        // centre inside wall: push up
+        const push = rad - d;
+        obj.x += (dx / d) * push; obj.y += (dy / d) * push;
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+}
+// is point (with padding) inside tank's rotated body?
+function pointInTank(t, x, y, pad) {
+  const dx = x - t.x, dy = y - t.y;
+  const c = Math.cos(-t.angle), s = Math.sin(-t.angle);
+  const lx = dx * c - dy * s, ly = dx * s + dy * c;
+  return Math.abs(lx) <= TANK.length / 2 + pad && Math.abs(ly) <= TANK.width / 2 + pad;
+}
+
+/* =========================================================
+   BULLET PHYSICS — move in small steps, bounce per axis
+   ========================================================= */
+function moveBullet(b, dist) {
+  let remaining = dist, bounced = false;
+  while (remaining > 0) {
+    const s = Math.min(BULLET.step, remaining);
+    remaining -= s;
+    const nx = b.x + b.vx * s, ny = b.y + b.vy * s;   // vx,vy is a unit direction
+    if (circleHitsAnyWall(nx, b.y, BULLET.radius)) { b.vx = -b.vx; bounced = true; } else b.x = nx;
+    if (circleHitsAnyWall(b.x, ny, BULLET.radius)) { b.vy = -b.vy; bounced = true; } else b.y = ny;
+  }
+  return bounced;
+}
+
+// Predict where a shot goes (used for the aim line and the bot)
+function predictPath(x, y, angle, maxDist, shooter) {
+  const b = { x, y, vx: Math.cos(angle), vy: Math.sin(angle) };
+  const pts = [[x, y]];
+  let traveled = 0, hit = null;
+  const selfSafeDist = BULLET.speed * BULLET.selfSafeTime + 6;
+  while (traveled < maxDist) {
+    if (moveBullet(b, 4)) pts.push([b.x, b.y]);
+    traveled += 4;
+    for (const t of state.tanks) {
+      if (!t.alive) continue;
+      if (t === shooter && traveled < selfSafeDist) continue;
+      if (pointInTank(t, b.x, b.y, BULLET.radius)) { hit = t; break; }
+    }
+    if (hit) break;
+  }
+  pts.push([b.x, b.y]);
+  return { points: pts, hit };
+}
+
+/* =========================================================
+   TANKS
+   ========================================================= */
+function makeTank(i, x, y, angle) {
+  return {
+    id: i, x, y, angle, alive: true, cooldown: 0, prevFire: false,
+    controller: state.tanks[i] ? state.tanks[i].controller : "human",   // "human" | "bot" | "external"
+    input: { up: false, down: false, left: false, right: false, fire: false },
+    ai: { timer: 0, aim: null, react: null },
+  };
+}
+function barrelTip(t) {
+  return [t.x + Math.cos(t.angle) * TANK.barrel, t.y + Math.sin(t.angle) * TANK.barrel];
+}
+function fire(t) {
+  if (!t.alive || t.cooldown > 0) return;
+  if (state.bullets.filter(b => b.owner === t.id).length >= BULLET.maxPerTank) return;
+  const [bx, by] = barrelTip(t);
+  state.bullets.push({ x: bx, y: by, vx: Math.cos(t.angle), vy: Math.sin(t.angle), owner: t.id, age: 0 });
+  t.cooldown = BULLET.cooldown;
+}
+function updateTank(t, dt) {
+  const inp = t.input;
+  const turn = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
+  t.angle = wrapAngle(t.angle + turn * TANK.turnSpeed * dt);
+  let v = 0;
+  if (inp.up) v += TANK.speed;
+  if (inp.down) v -= TANK.backSpeed;
+  t.x += Math.cos(t.angle) * v * dt;
+  t.y += Math.sin(t.angle) * v * dt;
+  resolveCircleWalls(t, TANK.radius);
+
+  t.cooldown = Math.max(0, t.cooldown - dt);
+  if (inp.fire && !t.prevFire) fire(t);   // one shot per press
+  t.prevFire = inp.fire;
+}
+
+/* =========================================================
+   BOT  — finds a (possibly bouncing) shot, otherwise hunts you
+   ========================================================= */
+function botThink(t, dt) {
+  const inp = { up: false, down: false, left: false, right: false, fire: false };
+  const enemies = state.tanks.filter(o => o !== t && o.alive);
+  if (!enemies.length) { t.input = inp; return; }
+  const enemy = enemies.reduce((a, b) => Math.hypot(a.x - t.x, a.y - t.y) < Math.hypot(b.x - t.x, b.y - t.y) ? a : b);
+  const [tx, ty] = barrelTip(t);
+
+  // 1) shoot if the current barrel line (with bounces) hits an enemy
+  const now = predictPath(tx, ty, t.angle, 650, t);
+  if (now.hit && now.hit !== t) {
+    t.ai.react = (t.ai.react ?? 0.1 + Math.random() * 0.3) - dt;   // human-like reaction delay
+    if (t.ai.react <= 0) { inp.fire = !t.prevFire; t.ai.react = null; }
+  } else t.ai.react = null;
+
+  // 2) every so often search for a shooting angle
+  t.ai.timer -= dt;
+  if (t.ai.timer <= 0) {
+    t.ai.timer = 0.3;
+    let best = null, bestDiff = Infinity;
+    for (let k = 0; k < 96; k++) {
+      const a = wrapAngle(t.angle + (k / 96) * 2 * Math.PI);
+      const p = predictPath(tx, ty, a, 650, t);
+      if (p.hit && p.hit !== t) {
+        const d = Math.abs(wrapAngle(a - t.angle));
+        if (d < bestDiff) { bestDiff = d; best = a; }
+      }
+    }
+    t.ai.aim = best;
+  }
+
+  if (t.ai.aim !== null) {
+    const d = wrapAngle(t.ai.aim - t.angle);
+    if (d > 0.03) inp.right = true; else if (d < -0.03) inp.left = true;
+  } else {
+    // 3) drive toward the enemy through the maze (BFS on the grid)
+    const next = nextCellToward(cellOf(t.x, t.y), cellOf(enemy.x, enemy.y));
+    if (next) {
+      const [gx, gy] = cellCenter(...next);
+      const d = wrapAngle(Math.atan2(gy - t.y, gx - t.x) - t.angle);
+      if (d > 0.08) inp.right = true; else if (d < -0.08) inp.left = true;
+      if (Math.abs(d) < 0.6) inp.up = true;
+    }
+  }
+
+  // 4) dodge: back off from bullets that are close and coming at us
+  for (const b of state.bullets) {
+    const dx = t.x - b.x, dy = t.y - b.y, dist = Math.hypot(dx, dy);
+    if (dist < 70 && (b.vx * dx + b.vy * dy) / dist > 0.7 && !(b.owner === t.id && b.age < 0.3)) {
+      inp.up = false; inp.down = true; break;
+    }
+  }
+  t.input = inp;
+}
+function nextCellToward(from, to) {
+  const key = (c, r) => r * COLS + c;
+  if (from[0] === to[0] && from[1] === to[1]) return to;
+  const prev = new Map([[key(...from), null]]);
+  const q = [from];
+  const dirs = [["up", 0, -1], ["down", 0, 1], ["left", -1, 0], ["right", 1, 0]];
+  while (q.length) {
+    const [c, r] = q.shift();
+    if (c === to[0] && r === to[1]) break;
+    for (const [d, dc, dr] of dirs) {
+      if (!canPass(c, r, d)) continue;
+      const k = key(c + dc, r + dr);
+      if (prev.has(k)) continue;
+      prev.set(k, [c, r]); q.push([c + dc, r + dr]);
+    }
+  }
+  let cur = to;
+  if (!prev.has(key(...cur))) return null;
+  while (true) {
+    const p = prev.get(key(...cur));
+    if (!p || (p[0] === from[0] && p[1] === from[1])) return cur;
+    cur = p;
+  }
+}
+
+/* =========================================================
+   ROUNDS
+   ========================================================= */
+function newRound() {
+  state.maze = generateMaze();
+  state.walls = buildWallRects(state.maze);
+  state.bullets = []; state.particles = []; state.roundOverTimer = -1; state.round++;
+  // pick spawn cells far apart
+  const cells = [];
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) cells.push([c, r]);
+  const chosen = [];
+  for (let i = 0; i < PLAYERS.length; i++) {
+    let pick = null;
+    for (let tries = 0; tries < 200; tries++) {
+      const cand = cells[rand(cells.length)];
+      if (chosen.every(p => Math.abs(p[0] - cand[0]) + Math.abs(p[1] - cand[1]) >= 4)) { pick = cand; break; }
+    }
+    chosen.push(pick || cells[rand(cells.length)]);
+  }
+  state.tanks = chosen.map(([c, r], i) => {
+    const [x, y] = cellCenter(c, r);
+    return makeTank(i, x, y, (rand(4) * Math.PI) / 2);
+  });
+}
+function explode(x, y, color) {
+  for (let i = 0; i < 40; i++) {
+    const a = Math.random() * Math.PI * 2, s = 40 + Math.random() * 160;
+    state.particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.6 + Math.random() * 0.6,
+                           max: 1.2, size: 2 + Math.random() * 4, color: Math.random() < 0.5 ? color : "#ff9a2e" });
+  }
+  state.particles.push({ x, y, vx: 0, vy: 0, life: 0.35, max: 0.35, size: 40, color: "#fff2a8", flash: true });
+}
+
+/* =========================================================
+   MAIN UPDATE
+   ========================================================= */
+function update(dt) {
+  // controllers
+  for (const t of state.tanks) {
+    if (!t.alive) continue;
+    if (t.controller === "human") {
+      t.input = { ...keyInput[t.id], fire: keyInput[t.id].fire || fireQueued[t.id] };
+      if (fireQueued[t.id] && t.prevFire) t.input.fire = false;   // release first so the queued tap registers next frame
+      else fireQueued[t.id] = false;
+    }
+    else if (t.controller === "bot") botThink(t, dt);
+    // "external": t.input is set through window.TankGame.setInput
+  }
+  for (const t of state.tanks) if (t.alive) updateTank(t, dt);
+
+  // tank vs tank
+  const alive = state.tanks.filter(t => t.alive);
+  for (let i = 0; i < alive.length; i++) for (let j = i + 1; j < alive.length; j++) {
+    const a = alive[i], b = alive[j], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
+    const min = TANK.radius * 2;
+    if (d < min) { const p = (min - d) / 2; a.x -= dx / d * p; a.y -= dy / d * p; b.x += dx / d * p; b.y += dy / d * p;
+      resolveCircleWalls(a, TANK.radius); resolveCircleWalls(b, TANK.radius); }
+  }
+
+  // bullets
+  for (const b of state.bullets) {
+    b.age += dt;
+    // sub-step the movement so hits are checked along the whole path
+    let remaining = BULLET.speed * dt;
+    while (remaining > 0 && !b.dead) {
+      const s = Math.min(BULLET.step * 2, remaining); remaining -= s;
+      moveBullet(b, s);
+      for (const t of state.tanks) {
+        if (!t.alive) continue;
+        if (t.id === b.owner && b.age < BULLET.selfSafeTime) continue;
+        if (pointInTank(t, b.x, b.y, BULLET.radius)) {
+          t.alive = false; b.dead = true;
+          explode(t.x, t.y, PLAYERS[t.id].color);
+          break;
+        }
+      }
+    }
+    if (b.age > BULLET.life) b.dead = true;
+  }
+  state.bullets = state.bullets.filter(b => !b.dead);
+
+  // particles
+  for (const p of state.particles) { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.92; p.vy *= 0.92; p.life -= dt; }
+  state.particles = state.particles.filter(p => p.life > 0);
+
+  // round end
+  const stillAlive = state.tanks.filter(t => t.alive);
+  if (state.roundOverTimer < 0 && stillAlive.length <= 1) state.roundOverTimer = ROUND_END_DELAY;
+  if (state.roundOverTimer >= 0) {
+    state.roundOverTimer -= dt;
+    if (state.roundOverTimer < 0) {
+      const survivors = state.tanks.filter(t => t.alive);
+      if (survivors.length === 1) state.scores[survivors[0].id]++;
+      newRound();
+    }
+  }
+}
+
+/* =========================================================
+   DRAWING
+   ========================================================= */
+function drawTank(t) {
+  const P = PLAYERS[t.id];
+  ctx.save();
+  ctx.translate(t.x, t.y); ctx.rotate(t.angle);
+  const L = TANK.length, Wd = TANK.width;
+  // treads
+  ctx.fillStyle = P.dark;
+  ctx.fillRect(-L / 2, -Wd / 2, L, 5);
+  ctx.fillRect(-L / 2, Wd / 2 - 5, L, 5);
+  // body
+  ctx.fillStyle = P.color;
+  ctx.fillRect(-L / 2 + 2, -Wd / 2 + 3, L - 4, Wd - 6);
+  // barrel
+  ctx.fillStyle = P.dark;
+  ctx.fillRect(0, -2.5, TANK.barrel + 2, 5);
+  // turret
+  ctx.beginPath(); ctx.arc(0, 0, 7, 0, Math.PI * 2);
+  ctx.fillStyle = P.dark; ctx.fill();
+  ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2);
+  ctx.fillStyle = P.color; ctx.fill();
+  ctx.restore();
+}
+function draw() {
+  ctx.fillStyle = "#f4f4f4"; ctx.fillRect(0, 0, W, H);
+
+  // aim lines (bounce prediction)
+  if (state.showAim) for (const t of state.tanks) {
+    if (!t.alive || t.controller === "bot") continue;
+    const [x, y] = barrelTip(t);
+    const p = predictPath(x, y, t.angle, 260, t);
+    ctx.save();
+    ctx.strokeStyle = PLAYERS[t.id].color; ctx.globalAlpha = 0.35; ctx.lineWidth = 1.5; ctx.setLineDash([5, 5]);
+    ctx.beginPath(); ctx.moveTo(...p.points[0]); for (const pt of p.points.slice(1)) ctx.lineTo(...pt); ctx.stroke();
+    ctx.restore();
+  }
+
+  // walls
+  ctx.fillStyle = "#3a3a3a";
+  for (const w of state.walls) ctx.fillRect(w.x, w.y, w.w, w.h);
+
+  for (const t of state.tanks) if (t.alive) drawTank(t);
+
+  // bullets
+  ctx.fillStyle = "#111";
+  for (const b of state.bullets) { ctx.beginPath(); ctx.arc(b.x, b.y, BULLET.radius, 0, Math.PI * 2); ctx.fill(); }
+
+  // particles
+  for (const p of state.particles) {
+    ctx.globalAlpha = Math.max(0, p.life / p.max);
+    ctx.fillStyle = p.color;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.flash ? p.size * (1.3 - p.life / p.max) : p.size, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // round result banner
+  if (state.roundOverTimer >= 0) {
+    const s = state.tanks.filter(t => t.alive);
+    const msg = s.length === 1 ? `${PLAYERS[s[0].id].name} wins the round!` : "Draw!";
+    ctx.fillStyle = "rgba(0,0,0,.55)"; ctx.fillRect(0, H / 2 - 30, W, 60);
+    ctx.fillStyle = "#fff"; ctx.font = "bold 28px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(msg, W / 2, H / 2);
+  }
+}
+function drawHud() {
+  document.getElementById("btnP2").textContent = "Player 2: " + (state.tanks[1].controller === "bot" ? "Bot" : "Human");
+  document.getElementById("hud").innerHTML = PLAYERS.map((p, i) =>
+    `<span class="score"><span class="swatch" style="background:${p.color}"></span>${p.name}${state.tanks[i] && state.tanks[i].controller === "bot" ? " (bot)" : ""}: ${state.scores[i]}</span>`
+  ).join("");
+}
+
+/* =========================================================
+   INPUT
+   ========================================================= */
+const keyInput = PLAYERS.map(() => ({ up: false, down: false, left: false, right: false, fire: false }));
+const KEYMAP = {
+  KeyW: [0, "up"], KeyS: [0, "down"], KeyA: [0, "left"], KeyD: [0, "right"], KeyQ: [0, "fire"], Space: [0, "fire"],
+  ArrowUp: [1, "up"], ArrowDown: [1, "down"], ArrowLeft: [1, "left"], ArrowRight: [1, "right"], KeyM: [1, "fire"], Enter: [1, "fire"],
+};
+const fireQueued = PLAYERS.map(() => false);   // so very quick taps are never lost
+addEventListener("keydown", e => {
+  if (KEYMAP[e.code]) { const [p, a] = KEYMAP[e.code]; keyInput[p][a] = true; e.preventDefault();
+    if (a === "fire" && !e.repeat) fireQueued[p] = true; }
+  if (e.code === "KeyB") toggleBot();
+  if (e.code === "KeyT") toggleAim();
+  if (e.code === "KeyN") newRound();
+});
+addEventListener("keyup", e => { if (KEYMAP[e.code]) { const [p, a] = KEYMAP[e.code]; keyInput[p][a] = false; } });
+addEventListener("blur", () => keyInput.forEach(k => Object.keys(k).forEach(a => k[a] = false)));
+
+function toggleBot() {
+  const t = state.tanks[1];
+  t.controller = t.controller === "bot" ? "human" : "bot";
+}
+function toggleAim() {
+  state.showAim = !state.showAim;
+  document.getElementById("btnAim").textContent = "Aim lines: " + (state.showAim ? "On" : "Off");
+}
+document.getElementById("btnP2").onclick = e => { toggleBot(); e.target.blur(); };
+document.getElementById("btnAim").onclick = e => { toggleAim(); e.target.blur(); };
+document.getElementById("btnRound").onclick = e => { newRound(); e.target.blur(); };
+document.getElementById("btnReset").onclick = e => { state.scores = state.scores.map(() => 0); newRound(); e.target.blur(); };
+
+/* =========================================================
+   AUTOMATION API  — control tanks from code / scripts
+   Example (in the browser console):
+     TankGame.setController(1, "external");
+     TankGame.setInput(1, { up: true, left: true });
+     TankGame.fire(1);
+     TankGame.getState();
+   ========================================================= */
+window.TankGame = {
+  getState() {
+    return {
+      round: state.round, scores: [...state.scores],
+      tanks: state.tanks.map(t => ({ id: t.id, x: t.x, y: t.y, angle: t.angle, alive: t.alive, controller: t.controller,
+        bulletsLeft: BULLET.maxPerTank - state.bullets.filter(b => b.owner === t.id).length })),
+      bullets: state.bullets.map(b => ({ x: b.x, y: b.y, vx: b.vx * BULLET.speed, vy: b.vy * BULLET.speed, owner: b.owner, age: b.age })),
+      walls: state.walls.map(w => ({ ...w })),
+      maze: { cols: COLS, rows: ROWS, cell: CELL, margin: MARGIN, h: state.maze.h.map(r => [...r]), v: state.maze.v.map(r => [...r]) },
+    };
+  },
+  setController(i, mode) { state.tanks[i].controller = mode; },
+  setInput(i, inp) { Object.assign(state.tanks[i].input, inp); },
+  fire(i) { fire(state.tanks[i]); },
+  predictShot(i) { const t = state.tanks[i]; const [x, y] = barrelTip(t); const p = predictPath(x, y, t.angle, 650, t); return { points: p.points, hits: p.hit ? p.hit.id : null }; },
+  newRound, resetScores() { state.scores = state.scores.map(() => 0); },
+  config: { TANK, BULLET, CELL, COLS, ROWS },
+};
+
+/* =========================================================
+   LOOP
+   ========================================================= */
+newRound();
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  update(dt); draw(); drawHud();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
