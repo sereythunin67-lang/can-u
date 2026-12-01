@@ -48,6 +48,13 @@ Abilities only help the tank that uses them. Bullets fired by an ability never h
 - **Clean view** (or `C`) hides the buttons and text so only the arena and scores show.
 
 ## Bot brain
+Bots start in **Human-like** mode (switch with the button or `H`). They see the same top-down screen you do, with human limits:
+- They react 0.18 to 0.3 seconds late, and each bot gets its own reaction time.
+- They follow a bullet through at most 1 bounce, about 0.6 seconds ahead, and only notice bullets that are close.
+- Their aim wobbles a little, they only partly lead a moving target, and they only plan direct shots or 1-bounce bank shots.
+- Foresight gives a human-like bot full superhuman sight while it lasts.
+
+**Superhuman** mode removes all of these limits:
 - Leads its shots: it aims where you're going, including bank shots off walls.
 - Looks ahead at every bullet on the map, including its own, and picks the move that keeps it alive.
 - Keeps a couple of bullets in reserve, and won't take a shot that would bounce back into itself.

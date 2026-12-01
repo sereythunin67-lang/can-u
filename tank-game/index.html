@@ -69,6 +69,7 @@
 <div id="controls">
   <button id="btnP1">Red: Bot</button>
   <button id="btnP2">Grey: Bot</button>
+  <button id="btnSkill">Bots: Human-like</button>
   <button id="btnAim">Aim lines: On</button>
   <button id="btnRound">New round</button>
   <button id="btnReset">Reset scores</button>
@@ -78,7 +79,7 @@
 <div id="help">
   <b>Red:</b> <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move &nbsp; <kbd>Space</kbd> or <kbd>Q</kbd> fire &nbsp; <kbd>E</kbd> ability &nbsp;&nbsp;
   <b>Grey:</b> <kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> move &nbsp; <kbd>M</kbd> or <kbd>Enter</kbd> fire &nbsp; <kbd>.</kbd> or <kbd>/</kbd> ability<br>
-  <kbd>B</kbd> bot on/off for Grey &nbsp; <kbd>T</kbd> aim lines &nbsp; <kbd>N</kbd> new round &nbsp; <kbd>C</kbd> clean view<br>
+  <kbd>B</kbd> bot on/off for Grey &nbsp; <kbd>H</kbd> human-like / superhuman bots &nbsp; <kbd>T</kbd> aim lines &nbsp; <kbd>N</kbd> new round &nbsp; <kbd>C</kbd> clean view<br>
   A mystery box drops somewhere in the maze every 5 seconds. Drive over it to get a random ability.
   Bullets bounce off walls and can hit you too. Last tank standing wins the round.
 </div>
@@ -106,7 +107,18 @@ const ROUND_END_DELAY = 3;
 const BOX_INTERVAL = 5;      // seconds between mystery box drops
 const FIRST_BOX = 2;         // first box of each round drops this fast
 const BOX_MAX = 3;           // most boxes on the map at once
-const DEFAULT_CONTROLLERS = ["bot", "bot"];   // watch mode; press a Red key or tap the pad to take over Red
+const DEFAULT_CONTROLLERS = ["bot", "bot"];
+/* Human-like bots: they look at the same top-down screen you do, with human limits.
+   (Superhuman mode removes these limits. Foresight gives a human-like bot full sight while it lasts.) */
+const HUMAN = {
+  reaction: [0.18, 0.3],   // seconds between something happening and the bot "seeing" it
+  bounceSight: 1,          // can follow a bullet through 1 bounce, not more
+  horizon: 0.6,            // seconds ahead it can predict a bullet
+  attention: 280,          // only notices bullets this close (px)
+  aimError: 0.06,          // radians of aiming wobble
+  lead: 0.6,               // only partly leads a moving target
+  planEvery: [0.25, 0.4],  // how often it rethinks its aim (s)
+};   // watch mode; press a Red key or tap the pad to take over Red
 const PLAYERS = [
   { name: "Red",  color: "#d62020", dark: "#8a1010" },
   { name: "Grey", color: "#555a60", dark: "#2c2f33" },
@@ -138,7 +150,7 @@ const ctx = canvas.getContext("2d");
 const state = {
   maze: null, walls: [], wallGrid: [], tanks: [], bullets: [], particles: [], ghosts: [], fx: [], boxes: [],
   snapshots: [], rewind: null, overclock: null, boxTimer: FIRST_BOX, announce: null, killMsg: null, timeStop: null, slowmo: 0, time: 0,
-  scores: PLAYERS.map(() => 0), roundOverTimer: -1, showAim: true, round: 0,
+  scores: PLAYERS.map(() => 0), roundOverTimer: -1, showAim: true, round: 0, botSkill: "human",
 };
 
 /* =========================================================
@@ -286,11 +298,11 @@ function predictPath(x, y, angle, maxDist, shooter) {
 }
 // bot prediction: targets move with their current velocity (leading the shot)
 let lastShot = { dist: 0, bounces: 0 };   // details of the last shotPath hit (how long / how many bounces)
-function shotPath(x, y, angle, maxDist, shooter, targets) {
+function shotPath(x, y, angle, maxDist, shooter, targets, maxBounces = Infinity) {
   const b = { x, y, vx: Math.cos(angle), vy: Math.sin(angle) };
   let d = 0, bounces = 0;
   while (d < maxDist) {
-    if (moveBullet(b, 4)) bounces++;
+    if (moveBullet(b, 4) && ++bounces > maxBounces) return null;
     d += 4;
     const tm = Math.min(d / BULLET.speed, 0.9);
     for (const g of targets) {
@@ -312,7 +324,8 @@ function makeTank(i, x, y, angle) {
     controller: state.tanks[i] ? state.tanks[i].controller : DEFAULT_CONTROLLERS[i],
     input: blankInput(), hist: [], homingShots: 0, ghostT: 0, vanishSnap: null,
     ab: { key: null, active: 0, activeKey: null, gotAt: 0 },
-    ai: { searchT: 0, aim: null, react: null, abilityDelay: 0, dodge: null, seed: Math.random() * 10 },
+    ai: { searchT: 0, aim: null, react: null, abilityDelay: 0, dodge: null, seed: Math.random() * 10, noise: 0, aimDist: 0, aimBounces: 0,
+          reaction: HUMAN.reaction[0] + Math.random() * (HUMAN.reaction[1] - HUMAN.reaction[0]) },
   };
 }
 function has(t, k) { return t.ab.active > 0 && t.ab.activeKey === k; }
@@ -373,7 +386,7 @@ const REWIND_SECONDS = 2, REWIND_PLAYBACK = 0.8;
 function snapshot() {
   if (state.rewind) return;
   state.snapshots.push({ time: state.time,
-    tanks: state.tanks.map(t => ({ x: t.x, y: t.y, angle: t.angle, alive: t.alive })),
+    tanks: state.tanks.map(t => ({ x: t.x, y: t.y, angle: t.angle, alive: t.alive, vx: t.vx, vy: t.vy })),
     bullets: state.bullets.map(b => ({ ...b })) });
   while (state.snapshots.length && state.snapshots[0].time < state.time - REWIND_SECONDS - 0.3) state.snapshots.shift();
 }
@@ -508,29 +521,37 @@ function believed(o) {
   if (has(o, "vanish") && o.vanishSnap) return { id: o.id, x: o.vanishSnap.x, y: o.vanishSnap.y, vx: 0, vy: 0 };
   return { id: o.id, x: o.x, y: o.y, vx: frozen(o) ? 0 : o.vx, vy: frozen(o) ? 0 : o.vy };
 }
-function findShot(t, targets) {
+// what a human-like bot "sees": the screen as it was a reaction-time ago
+function perceivedView(t) {
+  const target = state.time - t.ai.reaction, snaps = state.snapshots;
+  for (let i = snaps.length - 1; i >= 0; i--) if (snaps[i].time <= target) return snaps[i];
+  return { tanks: state.tanks.map(o => ({ x: o.x, y: o.y, angle: o.angle, alive: o.alive, vx: o.vx, vy: o.vy })), bullets: state.bullets };
+}
+function findShot(t, targets, maxBounces = Infinity) {
   const [tx, ty] = barrelTip(t);
   let best = null, bestDiff = Infinity;
   for (let k = 0; k < 72; k++) {
     const a = wrapAngle(t.angle + (k / 72) * 2 * Math.PI);
     const d = Math.abs(wrapAngle(a - t.angle));
     if (d >= bestDiff) continue;
-    const hit = shotPath(t.x + Math.cos(a) * TANK.barrel, t.y + Math.sin(a) * TANK.barrel, a, 650, t, targets);
-    if (hit !== null && hit !== "self") { bestDiff = d; best = a; }
+    const hit = shotPath(t.x + Math.cos(a) * TANK.barrel, t.y + Math.sin(a) * TANK.barrel, a, 650, t, targets, maxBounces);
+    if (hit !== null && hit !== "self") { bestDiff = d; best = a; t.ai.aimDist = lastShot.dist; t.ai.aimBounces = lastShot.bounces; }
   }
   return best;
 }
-function bulletFutures(t, horizon) {
+function bulletFutures(t, horizon, bullets = state.bullets, maxBounces = Infinity, attention = Infinity) {
   const steps = Math.round(horizon / 0.05), futs = [];
   const ts = state.timeStop;
-  for (const b of state.bullets) {
+  for (const b of bullets) {
     if (b.owner === t.id && (b.safe || b.age < BULLET.selfSafeTime + 0.1)) continue;
-    if (Math.hypot(b.x - t.x, b.y - t.y) > BULLET.speed * horizon + 60) continue;
+    const far = Math.hypot(b.x - t.x, b.y - t.y);
+    if (far > BULLET.speed * horizon + 60 || far > attention) continue;
     const frozenFor = ts && !(b.owner === ts.owner) ? ts.left : 0;
     const c = { x: b.x, y: b.y, vx: b.vx, vy: b.vy }, pts = new Float32Array(steps * 2);
+    let bounces = 0, lost = false;
     for (let k = 0; k < steps; k++) {
-      if (k * 0.05 >= frozenFor) moveBullet(c, BULLET.speed * 0.05);
-      pts[2 * k] = c.x; pts[2 * k + 1] = c.y;
+      if (!lost && k * 0.05 >= frozenFor && moveBullet(c, BULLET.speed * 0.05) && ++bounces > maxBounces) lost = true;
+      pts[2 * k] = lost ? 1e6 : c.x; pts[2 * k + 1] = lost ? 1e6 : c.y;   // past what it can follow, it doesn't know
     }
     futs.push(pts);
   }
@@ -605,21 +626,41 @@ function botThink(t, dt) {
   const foes = state.tanks.filter(o => o !== t && o.alive);
   if (!foes.length) { t.input = inp; return; }
   const foe = foes.reduce((a, b) => Math.hypot(a.x - t.x, a.y - t.y) < Math.hypot(b.x - t.x, b.y - t.y) ? a : b);
-  const tg = believed(foe), dist = Math.hypot(tg.x - t.x, tg.y - t.y);
+  // human-like: sees the screen a reaction-time late, partly leads, follows 1 bounce. Foresight = full sight.
+  const human = state.botSkill === "human" && !has(t, "foresight");
+  const view = human ? perceivedView(t) : null;
+  let tg = believed(foe);
+  if (human && !(has(foe, "vanish") && foe.vanishSnap)) {
+    const seen = view.tanks[foe.id];
+    tg = { id: foe.id, x: seen.x, y: seen.y, vx: frozen(foe) ? 0 : seen.vx * HUMAN.lead, vy: frozen(foe) ? 0 : seen.vy * HUMAN.lead };
+  }
+  const dist = Math.hypot(tg.x - t.x, tg.y - t.y);
   const [tx, ty] = barrelTip(t);
   const myStop = state.timeStop && state.timeStop.owner === t.id;
+  const maxB = human ? HUMAN.bounceSight : Infinity;
 
-  // ---- attack: look for a (bank) shot that leads the target
+  // ---- attack: look for a shot (human-like: direct or one bank) that leads the target
   ai.searchT -= dt;
-  if (ai.searchT <= 0) { ai.searchT = myStop ? 0.05 : 0.18 + Math.random() * 0.1; ai.aim = findShot(t, [tg]); }
-  const canShoot = shotPath(tx, ty, t.angle, 650, t, [tg]) === tg.id;
-  // a "good" shot: short and simple enough that the enemy can't just step out of it
-  const goodShot = canShoot && (lastShot.dist < 260 || (lastShot.dist < 480 && lastShot.bounces <= 1) || frozen(foe));
+  if (ai.searchT <= 0) {
+    ai.searchT = myStop ? 0.05 : human ? HUMAN.planEvery[0] + Math.random() * (HUMAN.planEvery[1] - HUMAN.planEvery[0]) : 0.18 + Math.random() * 0.1;
+    ai.aim = findShot(t, [tg], maxB);
+    ai.noise = human ? (Math.random() * 2 - 1) * HUMAN.aimError : 0;
+  }
+  let canShoot, goodShot;
+  if (human) {
+    // a human fires when the barrel looks lined up with the shot they planned (aim wobble included)
+    canShoot = ai.aim !== null && Math.abs(wrapAngle(ai.aim + ai.noise - t.angle)) < 0.035;
+    goodShot = canShoot && (ai.aimDist < 260 || (ai.aimDist < 480 && ai.aimBounces <= 1) || frozen(foe));
+  } else {
+    canShoot = shotPath(tx, ty, t.angle, 650, t, [tg]) === tg.id;
+    // a "good" shot: short and simple enough that the enemy can't just step out of it
+    goodShot = canShoot && (lastShot.dist < 260 || (lastShot.dist < 480 && lastShot.bounces <= 1) || frozen(foe));
+  }
   // fire discipline: keep a couple of bullets in reserve unless the target is close or frozen in time
   const reserve = myStop || frozen(foe) || dist < 200 ? BULLET.maxPerTank : 2;
   const ammo = t.homingShots > 0 || ownBullets(t) < reserve;
   // don't take a shot that would bounce back into ourselves if it misses
-  const safeShot = canShoot && (dist < 160 || t.homingShots > 0 || shotPath(tx, ty, t.angle, 900, t, []) !== "self");
+  const safeShot = canShoot && (dist < 160 || t.homingShots > 0 || shotPath(tx, ty, t.angle, 900, t, [], human ? 2 : Infinity) !== "self");
   if (goodShot && safeShot && ammo && t.cooldown <= 0) {
     ai.react = (ai.react ?? (myStop ? 0 : 0.05 + Math.random() * 0.15)) - dt;
     if (ai.react <= 0) { inp.fire = !t.prevFire; ai.react = null; }
@@ -636,7 +677,7 @@ function botThink(t, dt) {
     else pathLen = driveRoute(t, inp, [box.x, box.y]);
   } else if (ai.aim !== null && ammo && !(box && ownBullets(t) >= 2)) {
     // lining up a shot: ease the barrel onto the angle and keep drifting instead of standing still
-    const d = wrapAngle(ai.aim - t.angle);
+    const d = wrapAngle(ai.aim + ai.noise - t.angle);
     inp.turn = clamp(d * 3.5, -1, 1);
     inp.throttle = Math.sin(state.time * 1.3 + ai.seed) * 0.35;
   } else if (has(t, "phase")) {
@@ -647,8 +688,9 @@ function botThink(t, dt) {
   // "will to live": if the enemy is lined up on us and we have no shot, keep moving to break the line
   let enemyLinedUp = false;
   if (!frozen(foe)) {
-    const [fx, fy] = barrelTip(foe);
-    enemyLinedUp = shotPath(fx, fy, foe.angle, 500, foe, [{ id: t.id, x: t.x, y: t.y, vx: 0, vy: 0 }]) === t.id;
+    const fa = human ? view.tanks[foe.id] : foe;   // human-like: reads where the enemy barrel pointed a moment ago, direct lines only
+    const fx = fa.x + Math.cos(fa.angle) * TANK.barrel, fy = fa.y + Math.sin(fa.angle) * TANK.barrel;
+    enemyLinedUp = shotPath(fx, fy, fa.angle, 500, foe, [{ id: t.id, x: t.x, y: t.y, vx: 0, vy: 0 }], human ? 0 : Infinity) === t.id;
   }
   if (ai.aim === null && enemyLinedUp)
       inp.throttle = (inp.throttle ?? 0) >= 0 ? Math.max(inp.throttle ?? 0, 0.85) : -0.85;
@@ -656,9 +698,11 @@ function botThink(t, dt) {
   // ---- survival: look ahead at every bullet and pick the safest move
   let threat = Infinity, danger = false, doomed = false, nearBullets = 0;
   if (!has(t, "barrier")) {
-    const F = bulletFutures(t, has(t, "foresight") ? 1.4 : 0.85);
+    const seenBullets = human ? view.bullets : state.bullets;
+    const F = human ? bulletFutures(t, HUMAN.horizon, seenBullets, HUMAN.bounceSight, HUMAN.attention)
+                    : bulletFutures(t, has(t, "foresight") ? 1.4 : 0.85);
     if (F.futs.length) {
-      nearBullets = state.bullets.filter(b => b.owner !== t.id && Math.hypot(b.x - t.x, b.y - t.y) < 250).length;
+      nearBullets = seenBullets.filter(b => b.owner !== t.id && Math.hypot(b.x - t.x, b.y - t.y) < 250).length;
       threat = simulateSafety(t, inp, F);
       if (threat < SAFE) {
         let best = inp, bs = threat;
@@ -1121,6 +1165,7 @@ addEventListener("keydown", e => {
   }
   if (e.code === "KeyB") toggleBot(1);
   if (e.code === "KeyT") toggleAim();
+  if (e.code === "KeyH") toggleSkill();
   if (e.code === "KeyN") newRound();
   if (e.code === "KeyC") document.body.classList.toggle("clean");
 });
@@ -1136,6 +1181,11 @@ const onClick = (id, fn) => document.getElementById(id).onclick = e => { fn(); e
 onClick("btnP1", () => toggleBot(0));
 onClick("btnP2", () => toggleBot(1));
 onClick("btnAim", toggleAim);
+onClick("btnSkill", toggleSkill);
+function toggleSkill() {
+  state.botSkill = state.botSkill === "human" ? "perfect" : "human";
+  document.getElementById("btnSkill").textContent = "Bots: " + (state.botSkill === "human" ? "Human-like" : "Superhuman");
+}
 onClick("btnRound", newRound);
 onClick("btnReset", () => { state.scores = state.scores.map(() => 0); newRound(); });
 onClick("btnClean", () => document.body.classList.add("clean"));
@@ -1172,6 +1222,7 @@ window.TankGame = {
     };
   },
   setController(i, mode) { state.tanks[i].controller = mode; },
+  setBotSkill(mode) { if (mode === "human" || mode === "perfect") { if (state.botSkill !== mode) toggleSkill(); } },
   setInput(i, inp) { Object.assign(state.tanks[i].input, inp); },
   fire(i) { fire(state.tanks[i]); },
   useAbility(i) { return useAbility(state.tanks[i]); },
