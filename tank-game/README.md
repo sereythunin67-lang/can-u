@@ -58,7 +58,8 @@ Bots start in **Human-like** mode (switch with the button or `H`). They see the 
 - Leads its shots: it aims where you're going, including bank shots off walls.
 - Looks ahead at every bullet on the map, including its own, and picks the move that keeps it alive.
 - Keeps a couple of bullets in reserve, and won't take a shot that would bounce back into itself.
-- Races for mystery boxes when it has no ability, and uses each ability when it helps most.
+- Races for mystery boxes when it has no ability.
+- Every ability has an attack use and an escape use. For example, it phases through walls to ambush, charges in behind a Barrier, or sneaks up while invisible. While an attack ability is running, the bot goes on the offensive.
 
 ## Automation (for later)
 Open the browser console (F12) and use `window.TankGame`:

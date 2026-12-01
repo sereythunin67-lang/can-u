@@ -671,7 +671,13 @@ function botThink(t, dt) {
   const myCell = cellOf(t.x, t.y);
   const box = !t.ab.key && t.ab.active <= 0 && state.boxes.length
     ? state.boxes.reduce((a, b) => Math.hypot(a.x - t.x, a.y - t.y) < Math.hypot(b.x - t.x, b.y - t.y) ? a : b) : null;
-  if (box && !(canShoot && dist < 250)) {
+  // while an attack ability is running, go on the offensive instead of looting
+  const attacking = ["phase", "vanish", "barrier", "overclock"].some(k => has(t, k)) || myStop;
+  if (attacking && !(ai.aim !== null && ammo && dist < 180)) {
+    if (has(t, "phase")) steerTo(t, inp, tg.x, tg.y, true);        // straight through the walls at them
+    else pathLen = driveRoute(t, inp, [tg.x, tg.y]);               // close the distance for a point-blank shot
+    if (ai.aim !== null) { const d = wrapAngle(ai.aim + ai.noise - t.angle); if (Math.abs(d) < 0.6) inp.turn = clamp(d * 3.5, -1, 1); }
+  } else if (box && !(canShoot && dist < 250)) {
     // no ability yet: race for the nearest mystery box (still shoots if a shot lines up)
     if (has(t, "phase")) steerTo(t, inp, box.x, box.y, true);
     else pathLen = driveRoute(t, inp, [box.x, box.y]);
@@ -728,17 +734,20 @@ function botThink(t, dt) {
   if (k && !state.timeStop && !state.overclock && ai.abilityDelay <= 0) {
     // Abilities are one-use "ultimates". Bots hold them until the moment is right:
     // either a real kill setup, or saving themselves from a hit they can't dodge.
-    const shortcut = pathLen >= 4 && dist * 1.6 < pathLen * CELL;   // walls make the walk much longer than the gap
+    // walls make the walk much longer than the gap, and the gap is short enough to cross during the ability
+    const shortcut = pathLen >= 4 && dist * 1.6 < pathLen * CELL && dist < 340;
     let use = false;
-    if (k === "timestop")  use = doomed || (ai.aim !== null && dist < 300 && ammo);           // freeze them and line up the kill
-    if (k === "overclock") use = doomed || (goodShot && dist < 350) || (ai.aim !== null && dist < 220);
-    if (k === "rewind")    use = doomed;                                                      // last-second escape only
-    if (k === "barrier")   use = doomed || (danger && nearBullets >= 2);
-    if (k === "reflect")   use = threat < 30 && nearBullets >= 1;                             // bullets right on top of us
-    if (k === "foresight") use = nearBullets >= 3 || (danger && !doomed);
-    if (k === "vanish")    use = danger || (enemyLinedUp && dist < 300);
-    if (k === "phase")     use = doomed || (!box && ai.aim === null && shortcut);             // shortcut through walls to ambush
-    if (k === "fan")       use = canShoot && dist < 220;                                      // point-blank spread can't be dodged
+    // every ability has an ATTACK use and a SAVE use
+    const wallBetween = ai.aim === null && dist < 280;               // close, but walls block every shot
+    if (k === "timestop")  use = doomed || (ai.aim !== null && dist < 300 && ammo);            // freeze them, line up the kill
+    if (k === "overclock") use = doomed || (goodShot && dist < 350) || (ai.aim !== null && dist < 220) || (wallBetween && ammo);
+    if (k === "rewind")    use = doomed;                                                       // undo a hit that's about to land
+    if (k === "barrier")   use = doomed || (danger && nearBullets >= 2) || (dist < 260 && ammo && ai.aim !== null);  // charge in shielded
+    if (k === "reflect")   use = threat < 30 && nearBullets >= 1;                              // send their bullets back at them
+    if (k === "foresight") use = nearBullets >= 3 || (danger && !doomed) || (dist < 320 && ammo); // win the close duel
+    if (k === "vanish")    use = danger || (enemyLinedUp && dist < 300) || (!box && dist < 380 && ammo && ai.aim === null);  // sneak up
+    if (k === "phase")     use = doomed || (wallBetween && ammo) || (!box && ai.aim === null && shortcut);   // ambush through walls
+    if (k === "fan")       use = canShoot && dist < 220;                                       // point-blank spread can't be dodged
     if (k === "homing")    use = dist < 360 && t.cooldown <= 0 && ownBullets(t) <= 2;
     if (use) { inp.ability = true; ai.abilityDelay = 0.4; }
   }
