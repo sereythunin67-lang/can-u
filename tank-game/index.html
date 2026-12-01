@@ -95,6 +95,8 @@ const MARGIN = 10;
 const W = COLS * CELL + 2 * MARGIN, H = ROWS * CELL + 2 * MARGIN;
 
 const TANK = { length: 28, width: 22, radius: 12, speed: 120, backSpeed: 85, turnSpeed: 3.4, barrel: 18 };
+// momentum: tanks speed up, brake and ease into turns instead of snapping
+const MOVE = { accel: 650, brake: 900, turnAccel: 24 };
 const BULLET = {
   radius: 3, speed: 190, life: 9, maxPerTank: 5, cooldown: 0.18,
   step: 2,              // physics sub-step (px) so bullets never tunnel through walls
@@ -113,15 +115,15 @@ const PLAYERS = [
 /* Abilities. `chance` is the drop weight (they add up to 100, so it reads as %).
    Abilities only help the tank that uses them; ability bullets never hurt their owner. */
 const ABILITIES = {
-  barrier:   { name: "Barrier",       chance: 14, dur: 3.5, color: "#2fb86a", desc: "Bullets bounce off your shield." },
-  fan:       { name: "Fan Burst",     chance: 14, dur: 0,   color: "#ff8a00", desc: "Fires 7 bullets in a fan." },
-  homing:    { name: "Seeker Rounds", chance: 13, dur: 8,   color: "#e8412f", desc: "Your next 3 shots chase the enemy." },
-  reflect:   { name: "Reflect",       chance: 9,  dur: 0.6, color: "#6d7cff", desc: "Turns nearby bullets around and makes them yours." },
-  phase:     { name: "Phase Walk",    chance: 9,  dur: 3,   color: "#2ab0e0", desc: "Drive straight through walls." },
-  vanish:    { name: "Vanish",        chance: 8,  dur: 3.5, color: "#8a9096", desc: "Go invisible. Bots lose track of you." },
-  foresight: { name: "Foresight",     chance: 8,  dur: 5,   color: "#e05fc0", desc: "See where every bullet will go and dodge perfectly." },
+  barrier:   { name: "Barrier",       chance: 16, dur: 3.5, color: "#2fb86a", desc: "Bullets bounce off your shield." },
+  fan:       { name: "Fan Burst",     chance: 16, dur: 0,   color: "#ff8a00", desc: "Fires 7 bullets in a fan." },
+  homing:    { name: "Seeker Rounds", chance: 15, dur: 8,   color: "#e8412f", desc: "Your next 3 shots chase the enemy." },
+  reflect:   { name: "Reflect",       chance: 10,  dur: 0.6, color: "#6d7cff", desc: "Turns nearby bullets around and makes them yours." },
+  phase:     { name: "Phase Walk",    chance: 10,  dur: 3,   color: "#2ab0e0", desc: "Drive straight through walls." },
+  vanish:    { name: "Vanish",        chance: 9,  dur: 3.5, color: "#8a9096", desc: "Go invisible. Bots lose track of you." },
+  foresight: { name: "Foresight",     chance: 9,  dur: 5,   color: "#e05fc0", desc: "See where every bullet will go and dodge perfectly." },
   rewind:    { name: "Rewind",        chance: 8,  dur: 0,   color: "#14b8a6", desc: "Rewinds the whole battle 2 seconds: every tank and every bullet goes back. Can undo a death." },
-  overclock: { name: "Overclock",     chance: 13, dur: 3,   color: "#19e68c", desc: "The world drops to slow motion while you move at full speed, leaving a rainbow trail." },
+  overclock: { name: "Overclock",     chance: 3, dur: 3,   color: "#19e68c", desc: "The world drops to slow motion while you move at double speed, leaving a rainbow trail." },
   timestop:  { name: "Time Stop",     chance: 4,  dur: 3,   color: "#8b6cff", desc: "Everything and everyone else freezes for 3 seconds. Your shots hang in the air until time moves again." },
 };
 const ABILITY_KEYS = Object.keys(ABILITIES);
@@ -226,6 +228,27 @@ function clampArena(o) {
   o.x = Math.max(MARGIN + TANK.radius, Math.min(W - MARGIN - TANK.radius, o.x));
   o.y = Math.max(MARGIN + TANK.radius, Math.min(H - MARGIN - TANK.radius, o.y));
 }
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+// analog controls: bots send throttle/turn in -1..1, keys become -1/0/1
+function controls(inp) {
+  return { throttle: inp.throttle ?? ((inp.up ? 1 : 0) - (inp.down ? 1 : 0)),
+           turn: inp.turn ?? ((inp.right ? 1 : 0) - (inp.left ? 1 : 0)) };
+}
+// one physics step for anything shaped like a tank: {x, y, angle, speed, turnRate}
+function stepMotion(o, throttle, turn, dt, phase, boost = 1) {
+  o.turnRate += clamp(turn * TANK.turnSpeed * (boost > 1 ? 1.6 : 1) - o.turnRate, -MOVE.turnAccel * boost * dt, MOVE.turnAccel * boost * dt);
+  o.angle = wrapAngle(o.angle + o.turnRate * dt);
+  const targetV = (throttle >= 0 ? throttle * TANK.speed : throttle * TANK.backSpeed) * boost;
+  const speeding = Math.sign(targetV) === Math.sign(o.speed) && Math.abs(targetV) > Math.abs(o.speed);
+  const rate = (speeding || o.speed === 0 ? MOVE.accel : MOVE.brake) * boost;
+  o.speed += clamp(targetV - o.speed, -rate * dt, rate * dt);
+  const ox = o.x, oy = o.y;
+  o.x += Math.cos(o.angle) * o.speed * dt; o.y += Math.sin(o.angle) * o.speed * dt;
+  if (!phase) resolveCircleWalls(o, TANK.radius);
+  clampArena(o);
+  const want = Math.abs(o.speed * dt);
+  if (want > 0.05 && Math.hypot(o.x - ox, o.y - oy) < want * 0.6) o.speed *= 0.85;   // scraping a wall bleeds speed
+}
 function pointInTank(t, x, y, pad) {
   const dx = x - t.x, dy = y - t.y, c = Math.cos(-t.angle), s = Math.sin(-t.angle);
   const lx = dx * c - dy * s, ly = dx * s + dy * c;
@@ -262,15 +285,17 @@ function predictPath(x, y, angle, maxDist, shooter) {
   return { points: pts, hit };
 }
 // bot prediction: targets move with their current velocity (leading the shot)
+let lastShot = { dist: 0, bounces: 0 };   // details of the last shotPath hit (how long / how many bounces)
 function shotPath(x, y, angle, maxDist, shooter, targets) {
   const b = { x, y, vx: Math.cos(angle), vy: Math.sin(angle) };
-  let d = 0;
+  let d = 0, bounces = 0;
   while (d < maxDist) {
-    moveBullet(b, 4); d += 4;
+    if (moveBullet(b, 4)) bounces++;
+    d += 4;
     const tm = Math.min(d / BULLET.speed, 0.9);
     for (const g of targets) {
       const px = g.x + g.vx * tm, py = g.y + g.vy * tm;
-      if ((b.x - px) ** 2 + (b.y - py) ** 2 < 15 * 15) return g.id;
+      if ((b.x - px) ** 2 + (b.y - py) ** 2 < 15 * 15) { lastShot = { dist: d, bounces }; return g.id; }
     }
     if (d > SELF_SAFE_DIST && pointInTank(shooter, b.x, b.y, BULLET.radius + 2)) return "self";
   }
@@ -283,16 +308,17 @@ function shotPath(x, y, angle, maxDist, shooter, targets) {
 function blankInput() { return { up: false, down: false, left: false, right: false, fire: false, ability: false }; }
 function makeTank(i, x, y, angle) {
   return {
-    id: i, x, y, angle, vx: 0, vy: 0, alive: true, cooldown: 0, prevFire: false, prevAbility: false,
+    id: i, x, y, angle, vx: 0, vy: 0, speed: 0, turnRate: 0, tread: 0, recoil: 0, alive: true, cooldown: 0, prevFire: false, prevAbility: false,
     controller: state.tanks[i] ? state.tanks[i].controller : DEFAULT_CONTROLLERS[i],
     input: blankInput(), hist: [], homingShots: 0, ghostT: 0, vanishSnap: null,
     ab: { key: null, active: 0, activeKey: null, gotAt: 0 },
-    ai: { searchT: 0, aim: null, react: null, abilityDelay: 0, boxTarget: null },
+    ai: { searchT: 0, aim: null, react: null, abilityDelay: 0, dodge: null, seed: Math.random() * 10 },
   };
 }
 function has(t, k) { return t.ab.active > 0 && t.ab.activeKey === k; }
 // how fast time runs for an owner (0 = frozen by Time Stop, 0.15 = slowed by someone's Overclock)
-const OVERCLOCK_SLOW = 0.15;
+const OVERCLOCK_SLOW = 0.15;   // everyone else runs at 15% speed
+const OVERCLOCK_BOOST = 2;     // the Overclock user drives twice as fast
 function worldScale(id) {
   if (state.timeStop) return id === state.timeStop.owner ? 1 : 0;
   if (state.overclock) return id === state.overclock.owner ? 1 : OVERCLOCK_SLOW;
@@ -316,6 +342,7 @@ function fire(t) {
   if (homing) { t.homingShots--; spawnBullet(t, t.angle, { homing: true, safe: true, extra: true, cause: "homing", color: ABILITIES.homing.color }); }
   else spawnBullet(t, t.angle, { cause: t.ab.active > 0 ? t.ab.activeKey : null });
   t.cooldown = BULLET.cooldown;
+  t.recoil = 1; t.speed -= 25;   // a little kick back
 }
 
 /* =========================================================
@@ -438,7 +465,8 @@ function checkBoxPickup(t) {
       state.boxes.splice(i, 1);
       const k = rollAbility(); t.ab.key = k; t.ab.gotAt = state.time;
       const A = ABILITIES[k];
-      announce(`${PLAYERS[t.id].name} got ${A.name}${A.chance <= 6 ? " (rare!)" : ""}`, A.color, 1.1, true);
+      const rarity = A.chance <= 3 ? " (ULTRA RARE!)" : A.chance <= 8 ? " (rare!)" : "";
+      announce(`${PLAYERS[t.id].name} got ${A.name}${rarity}`, A.color, A.chance <= 3 ? 2 : 1.1, A.chance > 3);
       sparks(b.x, b.y, A.color, 18);
       return;
     }
@@ -473,8 +501,8 @@ function announce(text, color, life = 1.3, small = false) { state.announce = { t
    - uses each ability at the moment it helps most
    ========================================================= */
 const SAFE = 22;
-const CANDIDATES = [{ up: true }, { down: true }, { up: true, left: true }, { up: true, right: true },
-                    { down: true, left: true }, { down: true, right: true }, { left: true }, { right: true }, {}];
+const CANDIDATES = [];
+for (const throttle of [1, 0.5, 0, -1]) for (const turn of [-1, -0.4, 0, 0.4, 1]) CANDIDATES.push({ throttle, turn });
 
 function believed(o) {
   if (has(o, "vanish") && o.vanishSnap) return { id: o.id, x: o.vanishSnap.x, y: o.vanishSnap.y, vx: 0, vy: 0 };
@@ -509,14 +537,11 @@ function bulletFutures(t, horizon) {
   return { futs, steps };
 }
 function simulateSafety(t, inp, F) {
-  const s = { x: t.x, y: t.y }; let a = t.angle, min = Infinity;
-  const phase = has(t, "phase");
-  const turn = ((inp.right ? 1 : 0) - (inp.left ? 1 : 0)) * TANK.turnSpeed;
-  const v = (inp.up ? TANK.speed : 0) - (inp.down ? TANK.backSpeed : 0);
+  const s = { x: t.x, y: t.y, angle: t.angle, speed: t.speed, turnRate: t.turnRate };
+  const phase = has(t, "phase"), c = controls(inp), boost = has(t, "overclock") ? OVERCLOCK_BOOST : 1;
+  let min = Infinity;
   for (let k = 0; k < F.steps; k++) {
-    a += turn * 0.05; s.x += Math.cos(a) * v * 0.05; s.y += Math.sin(a) * v * 0.05;
-    if (!phase) resolveCircleWalls(s, TANK.radius);
-    clampArena(s);
+    stepMotion(s, c.throttle, c.turn, 0.05, phase, boost);
     for (const p of F.futs) {
       const d = Math.hypot(p[2 * k] - s.x, p[2 * k + 1] - s.y);
       if (d < min) min = d;
@@ -527,7 +552,7 @@ function simulateSafety(t, inp, F) {
 }
 function routeTo(from, to) {
   const key = (c, r) => r * COLS + c;
-  if (from[0] === to[0] && from[1] === to[1]) return { next: to, len: 0 };
+  if (from[0] === to[0] && from[1] === to[1]) return { next: to, len: 0, path: [] };
   const prev = new Map([[key(...from), null]]), q = [from];
   const dirs = [["up", 0, -1], ["down", 0, 1], ["left", -1, 0], ["right", 1, 0]];
   while (q.length) {
@@ -540,17 +565,39 @@ function routeTo(from, to) {
     }
   }
   if (!prev.has(key(...to))) return null;
-  let cur = to, len = 1;
+  const path = [to];
+  let cur = to;
   while (true) {
     const p = prev.get(key(...cur));
-    if (!p || (p[0] === from[0] && p[1] === from[1])) return { next: cur, len };
-    cur = p; len++;
+    if (!p || (p[0] === from[0] && p[1] === from[1])) return { next: cur, len: path.length, path };
+    cur = p; path.unshift(cur);
   }
 }
-function steerTo(t, inp, gx, gy, tight) {
-  const d = wrapAngle(Math.atan2(gy - t.y, gx - t.x) - t.angle);
-  if (d > 0.08) inp.right = true; else if (d < -0.08) inp.left = true;
-  if (Math.abs(d) < (tight ? 0.5 : 0.7)) inp.up = true;
+// is there room for the tank to drive straight from A to B?
+function clearLine(x0, y0, x1, y1, rad) {
+  const d = Math.hypot(x1 - x0, y1 - y0), n = Math.ceil(d / 6);
+  for (let i = 1; i <= n; i++) if (circleHitsWall(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, rad)) return false;
+  return true;
+}
+// follow a maze route smoothly: aim at the farthest point along the route we can drive to in a straight line
+function driveRoute(t, inp, goal) {
+  const r = routeTo(cellOf(t.x, t.y), cellOf(...goal));
+  if (!r) return 0;
+  const pts = r.path.map((c, i) => i === r.path.length - 1 ? goal : cellCenter(...c));
+  let target = pts[0] || goal;
+  for (let i = Math.min(pts.length, 6) - 1; i >= 0; i--)
+    if (clearLine(t.x, t.y, pts[i][0], pts[i][1], TANK.radius - 1)) { target = pts[i]; break; }
+  steerTo(t, inp, target[0], target[1], target === goal);
+  return r.len;
+}
+// smooth steering: turn in proportion to the angle error and drive in arcs
+function steerTo(t, inp, gx, gy, arrive) {
+  const d = wrapAngle(Math.atan2(gy - t.y, gx - t.x) - t.angle), dist = Math.hypot(gx - t.x, gy - t.y);
+  inp.turn = clamp(d * 2.2, -1, 1);
+  let th = Math.cos(d);
+  if (th < 0.2) th = Math.abs(d) > 2.5 && dist < 70 ? -0.6 : 0.15;   // target behind: back up or crawl while turning
+  if (arrive) th *= clamp(dist / 50, 0.35, 1);
+  inp.throttle = th;
 }
 
 function botThink(t, dt) {
@@ -566,12 +613,14 @@ function botThink(t, dt) {
   ai.searchT -= dt;
   if (ai.searchT <= 0) { ai.searchT = myStop ? 0.05 : 0.18 + Math.random() * 0.1; ai.aim = findShot(t, [tg]); }
   const canShoot = shotPath(tx, ty, t.angle, 650, t, [tg]) === tg.id;
+  // a "good" shot: short and simple enough that the enemy can't just step out of it
+  const goodShot = canShoot && (lastShot.dist < 260 || (lastShot.dist < 480 && lastShot.bounces <= 1) || frozen(foe));
   // fire discipline: keep a couple of bullets in reserve unless the target is close or frozen in time
-  const reserve = myStop || frozen(foe) || dist < 200 ? BULLET.maxPerTank : 3;
+  const reserve = myStop || frozen(foe) || dist < 200 ? BULLET.maxPerTank : 2;
   const ammo = t.homingShots > 0 || ownBullets(t) < reserve;
   // don't take a shot that would bounce back into ourselves if it misses
   const safeShot = canShoot && (dist < 160 || t.homingShots > 0 || shotPath(tx, ty, t.angle, 900, t, []) !== "self");
-  if (canShoot && safeShot && ammo && t.cooldown <= 0) {
+  if (goodShot && safeShot && ammo && t.cooldown <= 0) {
     ai.react = (ai.react ?? (myStop ? 0 : 0.05 + Math.random() * 0.15)) - dt;
     if (ai.react <= 0) { inp.fire = !t.prevFire; ai.react = null; }
   } else ai.react = null;
@@ -584,39 +633,47 @@ function botThink(t, dt) {
   if (box && !(canShoot && dist < 250)) {
     // no ability yet: race for the nearest mystery box (still shoots if a shot lines up)
     if (has(t, "phase")) steerTo(t, inp, box.x, box.y, true);
-    else {
-      const r = routeTo(myCell, cellOf(box.x, box.y));
-      if (r) { pathLen = r.len; const [gx, gy] = r.len <= 1 ? [box.x, box.y] : cellCenter(...r.next); steerTo(t, inp, gx, gy, false); }
-    }
+    else pathLen = driveRoute(t, inp, [box.x, box.y]);
   } else if (ai.aim !== null && ammo && !(box && ownBullets(t) >= 2)) {
+    // lining up a shot: ease the barrel onto the angle and keep drifting instead of standing still
     const d = wrapAngle(ai.aim - t.angle);
-    if (d > 0.025) inp.right = true; else if (d < -0.025) inp.left = true;
+    inp.turn = clamp(d * 3.5, -1, 1);
+    inp.throttle = Math.sin(state.time * 1.3 + ai.seed) * 0.35;
   } else if (has(t, "phase")) {
     steerTo(t, inp, tg.x, tg.y, true);
   } else {
-    const r = routeTo(myCell, cellOf(tg.x, tg.y));
-    if (r) { pathLen = r.len; const [gx, gy] = r.len <= 1 ? [tg.x, tg.y] : cellCenter(...r.next); steerTo(t, inp, gx, gy, false); }
+    pathLen = driveRoute(t, inp, [tg.x, tg.y]);
   }
   // "will to live": if the enemy is lined up on us and we have no shot, keep moving to break the line
-  if (ai.aim === null && !frozen(foe)) {
+  let enemyLinedUp = false;
+  if (!frozen(foe)) {
     const [fx, fy] = barrelTip(foe);
-    if (shotPath(fx, fy, foe.angle, 500, foe, [{ id: t.id, x: t.x, y: t.y, vx: 0, vy: 0 }]) === t.id) inp.up = true;
+    enemyLinedUp = shotPath(fx, fy, foe.angle, 500, foe, [{ id: t.id, x: t.x, y: t.y, vx: 0, vy: 0 }]) === t.id;
   }
+  if (ai.aim === null && enemyLinedUp)
+      inp.throttle = (inp.throttle ?? 0) >= 0 ? Math.max(inp.throttle ?? 0, 0.85) : -0.85;
 
   // ---- survival: look ahead at every bullet and pick the safest move
-  let threat = Infinity, danger = false;
+  let threat = Infinity, danger = false, doomed = false, nearBullets = 0;
   if (!has(t, "barrier")) {
     const F = bulletFutures(t, has(t, "foresight") ? 1.4 : 0.85);
     if (F.futs.length) {
+      nearBullets = state.bullets.filter(b => b.owner !== t.id && Math.hypot(b.x - t.x, b.y - t.y) < 250).length;
       threat = simulateSafety(t, inp, F);
       if (threat < SAFE) {
         let best = inp, bs = threat;
-        for (const c of CANDIDATES) {
-          const ci = { ...blankInput(), ...c, fire: inp.fire };
-          const s = simulateSafety(t, ci, F);
-          if (s > bs + 1) { bs = s; best = ci; }
+        // stick with a dodge we already started unless something is clearly better (no twitching)
+        if (ai.dodge && state.time < ai.dodge.until) {
+          const s = simulateSafety(t, ai.dodge.inp, F);
+          if (s >= bs) { bs = s; best = ai.dodge.inp; }
         }
-        inp = best; danger = bs < SAFE;
+        for (const c of CANDIDATES) {
+          const ci = { ...blankInput(), ...c };
+          const s = simulateSafety(t, ci, F);
+          if (s > bs + 3) { bs = s; best = ci; }
+        }
+        if (best !== inp) ai.dodge = { inp: best, until: state.time + 0.25 };
+        inp = { ...best, fire: inp.fire }; danger = bs < SAFE; doomed = bs < 13;
       }
     }
   }
@@ -624,23 +681,21 @@ function botThink(t, dt) {
   // ---- abilities: use them when they matter
   ai.abilityDelay -= dt;
   const k = t.ab.key;
-  if (k && !state.timeStop && ai.abilityDelay <= 0) {
+  if (k && !state.timeStop && !state.overclock && ai.abilityDelay <= 0) {
+    // Abilities are one-use "ultimates". Bots hold them until the moment is right:
+    // either a real kill setup, or saving themselves from a hit they can't dodge.
+    const shortcut = pathLen >= 4 && dist * 1.6 < pathLen * CELL;   // walls make the walk much longer than the gap
     let use = false;
-    if (k === "timestop")  use = (ai.aim !== null && dist < 480) || danger;
-    if (k === "phase")     use = danger || (ai.aim === null && pathLen >= 3);
-    if (k === "barrier")   use = danger || threat < SAFE + 8;
-    if (k === "foresight") use = threat < 70 || state.bullets.length >= 4;
-    if (k === "fan")       use = canShoot || (ai.aim !== null && dist < 220);
-    if (k === "homing")    use = dist < 420 || ai.aim !== null;
-    if (k === "rewind")    use = danger;
-    if (k === "overclock") use = danger || (ai.aim !== null && dist < 500);
-    if (k === "reflect")   use = threat < 36;
-    if (k === "vanish")    use = danger || dist < 320;
-    // holding too long: bots get impatient and use it anyway
-    const held = state.time - t.ab.gotAt;
-    if (held > 7 && ["phase", "vanish", "foresight", "homing", "barrier"].includes(k)) use = true;
-    if (held > 7 && ["timestop", "fan", "overclock"].includes(k) && ai.aim !== null) use = true;
-    if (held > 7 && ["rewind", "reflect"].includes(k) && threat < 60) use = true;
+    if (k === "timestop")  use = doomed || (ai.aim !== null && dist < 300 && ammo);           // freeze them and line up the kill
+    if (k === "overclock") use = doomed || (goodShot && dist < 350) || (ai.aim !== null && dist < 220);
+    if (k === "rewind")    use = doomed;                                                      // last-second escape only
+    if (k === "barrier")   use = doomed || (danger && nearBullets >= 2);
+    if (k === "reflect")   use = threat < 30 && nearBullets >= 1;                             // bullets right on top of us
+    if (k === "foresight") use = nearBullets >= 3 || (danger && !doomed);
+    if (k === "vanish")    use = danger || (enemyLinedUp && dist < 300);
+    if (k === "phase")     use = doomed || (!box && ai.aim === null && shortcut);             // shortcut through walls to ambush
+    if (k === "fan")       use = canShoot && dist < 220;                                      // point-blank spread can't be dodged
+    if (k === "homing")    use = dist < 360 && t.cooldown <= 0 && ownBullets(t) <= 2;
     if (use) { inp.ability = true; ai.abilityDelay = 0.4; }
   }
   t.input = inp;
@@ -790,13 +845,10 @@ function update(realDt) {
 }
 function updateTank(t, dt) {
   const inp = t.input;
-  const px = t.x, py = t.y;
-  const turn = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
-  t.angle = wrapAngle(t.angle + turn * TANK.turnSpeed * dt);
-  const v = (inp.up ? TANK.speed : 0) - (inp.down ? TANK.backSpeed : 0);
-  t.x += Math.cos(t.angle) * v * dt; t.y += Math.sin(t.angle) * v * dt;
-  if (!has(t, "phase")) resolveCircleWalls(t, TANK.radius);
-  clampArena(t);
+  const px = t.x, py = t.y, c = controls(inp);
+  stepMotion(t, c.throttle, c.turn, dt, has(t, "phase"), has(t, "overclock") ? OVERCLOCK_BOOST : 1);
+  t.tread += (Math.abs(t.speed) + Math.abs(t.turnRate) * 12) * dt * Math.sign(t.speed || 1);
+  t.recoil = Math.max(0, t.recoil - dt * 7);
   t.vx = (t.x - px) / Math.max(dt, 1e-4); t.vy = (t.y - py) / Math.max(dt, 1e-4);
 
   t.cooldown = Math.max(0, t.cooldown - dt);
@@ -821,10 +873,17 @@ function drawTankBody(t, alpha = 1, tint = null) {
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.translate(t.x, t.y); ctx.rotate(t.a ?? t.angle);
+  const kick = (t.recoil || 0) * 3;
+  ctx.translate(-kick * 0.4, 0);
   ctx.fillStyle = tint || P.dark;
   ctx.fillRect(-L / 2, -Wd / 2, L, 5); ctx.fillRect(-L / 2, Wd / 2 - 5, L, 5);
+  if (!tint) {   // moving tread links
+    ctx.fillStyle = "rgba(255,255,255,.28)";
+    const off = (((t.tread || 0) % 5) + 5) % 5;
+    for (let x = -L / 2 + off; x < L / 2; x += 5) { ctx.fillRect(x, -Wd / 2, 1.5, 5); ctx.fillRect(x, Wd / 2 - 5, 1.5, 5); }
+  }
   ctx.fillStyle = tint || P.color; ctx.fillRect(-L / 2 + 2, -Wd / 2 + 3, L - 4, Wd - 6);
-  ctx.fillStyle = tint || P.dark; ctx.fillRect(0, -2.5, TANK.barrel + 2, 5);
+  ctx.fillStyle = tint || P.dark; ctx.fillRect(-kick, -2.5, TANK.barrel + 2, 5);
   ctx.beginPath(); ctx.arc(0, 0, 7, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = tint || P.color; ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
@@ -1090,7 +1149,7 @@ window.TankGame = {
   getState() {
     return {
       round: state.round, scores: [...state.scores], time: state.time, timeStop: state.timeStop ? { ...state.timeStop } : null,
-      tanks: state.tanks.map(t => ({ id: t.id, x: t.x, y: t.y, angle: t.angle, alive: t.alive, controller: t.controller,
+      tanks: state.tanks.map(t => ({ id: t.id, x: t.x, y: t.y, angle: t.angle, speed: t.speed, alive: t.alive, controller: t.controller,
         ability: t.ab.key, activeAbility: t.ab.active > 0 ? t.ab.activeKey : null,
         bulletsLeft: BULLET.maxPerTank - ownBullets(t) })),
       bullets: state.bullets.map(b => ({ x: b.x, y: b.y, vx: b.vx * BULLET.speed, vy: b.vy * BULLET.speed, owner: b.owner, age: b.age, homing: b.homing })),
