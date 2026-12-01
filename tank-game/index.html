@@ -5,26 +5,50 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Maze Tanks</title>
 <style>
-  :root { --bg:#d9d9d9; --panel:#ffffff; --ink:#222; }
+  /* Layout: one centred column (arena, scores, buttons, controls) */
+  :root { --bg:#e4e5e2; --panel:#fbfbf9; --ink:#1f2321; --muted:#555b57; --line:#a9ada9; --arena:#f4f4f2; --accent:#d62020; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#181a19; --panel:#262927; --ink:#ecedeb; --muted:#a3a8a4; --line:#4a4e4b; --accent:#ff4a4a; color-scheme: dark } }
+  :root[data-theme="dark"] { --bg:#181a19; --panel:#262927; --ink:#ecedeb; --muted:#a3a8a4; --line:#4a4e4b; --accent:#ff4a4a; color-scheme: dark }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--ink); font-family: system-ui, sans-serif;
-         display:flex; flex-direction:column; align-items:center; padding:16px; }
-  canvas { background:#f4f4f4; box-shadow:0 2px 10px rgba(0,0,0,.25); max-width:100%; height:auto; }
-  #hud { display:flex; gap:24px; align-items:center; margin:10px 0; font-size:18px; font-weight:600; flex-wrap:wrap; justify-content:center; }
+         display:flex; flex-direction:column; align-items:center; gap:10px;
+         padding-block:16px; padding-left:max(16px, env(safe-area-inset-left, 0px)); padding-right:max(16px, env(safe-area-inset-right, 0px)); }
+  canvas { background:var(--arena); box-shadow:0 2px 10px rgba(0,0,0,.25); width:100%; max-width:740px; height:auto; border-radius:4px; touch-action:none; }
+  #banner { font-size:15px; color:var(--muted); text-align:center; min-height:1.4em; }
+  #banner b { color:var(--accent); }
+  #hud { display:flex; gap:24px; align-items:center; font-size:18px; font-weight:600; flex-wrap:wrap; justify-content:center; font-variant-numeric:tabular-nums; }
   .score { display:flex; align-items:center; gap:8px; }
   .swatch { width:18px; height:14px; border-radius:3px; display:inline-block; }
   #controls { display:flex; gap:8px; flex-wrap:wrap; justify-content:center; }
-  button { font:inherit; font-size:14px; padding:6px 12px; border:1px solid #999; border-radius:6px; background:var(--panel); cursor:pointer; }
-  button:hover { background:#eee; }
-  #help { font-size:13px; color:#444; margin-top:10px; text-align:center; line-height:1.6; }
-  kbd { background:#fff; border:1px solid #aaa; border-radius:4px; padding:0 5px; font-size:12px; }
+  button { font:inherit; font-size:14px; padding:7px 12px; border:1px solid var(--line); border-radius:6px; background:var(--panel); color:var(--ink); cursor:pointer; }
+  button:hover { filter:brightness(0.95); }
+  button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  #help { font-size:13px; color:var(--muted); text-align:center; line-height:1.7; max-width:740px; }
+  kbd { background:var(--panel); border:1px solid var(--line); border-radius:4px; padding:0 5px; font-size:12px; color:var(--ink); }
+  /* on-screen controls for phones / tablets */
+  #pad { display:none; width:100%; max-width:740px; justify-content:space-between; align-items:center; gap:16px; user-select:none; -webkit-user-select:none; }
+  @media (pointer: coarse) { #pad { display:flex; } }
+  .dpad { display:grid; grid-template-columns:repeat(3, 58px); grid-template-rows:repeat(3, 58px); gap:6px; }
+  .pbtn { font-size:22px; padding:0; border-radius:12px; touch-action:none; }
+  .pbtn.on { background:var(--line); }
+  .fire { width:96px; height:96px; border-radius:50%; font-size:18px; font-weight:700; background:var(--accent); color:#fff; border:none; }
 </style>
 </head>
 <body>
+<div id="banner"></div>
 <canvas id="game"></canvas>
 <div id="hud"></div>
+<div id="pad">
+  <div class="dpad">
+    <span></span><button class="pbtn" data-act="up" aria-label="Forward">▲</button><span></span>
+    <button class="pbtn" data-act="left" aria-label="Turn left">◀</button><span></span><button class="pbtn" data-act="right" aria-label="Turn right">▶</button>
+    <span></span><button class="pbtn" data-act="down" aria-label="Reverse">▼</button><span></span>
+  </div>
+  <button class="pbtn fire" data-act="fire">FIRE</button>
+</div>
 <div id="controls">
-  <button id="btnP2">Player 2: Human</button>
+  <button id="btnP1">Red: Bot</button>
+  <button id="btnP2">Grey: Bot</button>
   <button id="btnAim">Aim lines: On</button>
   <button id="btnRound">New round</button>
   <button id="btnReset">Reset scores</button>
@@ -32,7 +56,7 @@
 <div id="help">
   <b>Player 1 (red):</b> <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move &nbsp; <kbd>Q</kbd> or <kbd>Space</kbd> fire &nbsp;&nbsp;
   <b>Player 2 (grey):</b> <kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> move &nbsp; <kbd>M</kbd> or <kbd>Enter</kbd> fire<br>
-  <kbd>B</kbd> toggle bot for player 2 &nbsp; <kbd>T</kbd> toggle aim lines &nbsp; <kbd>N</kbd> new round<br>
+  <kbd>B</kbd> toggle bot for Grey &nbsp; <kbd>T</kbd> toggle aim lines &nbsp; <kbd>N</kbd> new round<br>
   Bullets bounce off walls and can hit you too. 5 bullets max per tank. Last tank standing wins the round.
 </div>
 
@@ -64,6 +88,8 @@ const BULLET = {
   selfSafeTime: 0.12,        // bullets can't hit their owner for this long after firing
 };
 const ROUND_END_DELAY = 2.5;
+// Starts as bot vs bot so you can watch. Press a Red key or tap the pad to take over Red.
+const DEFAULT_CONTROLLERS = ["bot", "bot"];
 const PLAYERS = [
   { name: "Red",  color: "#d62020", dark: "#8a1010" },
   { name: "Grey", color: "#555a60", dark: "#2c2f33" },
@@ -220,7 +246,7 @@ function predictPath(x, y, angle, maxDist, shooter) {
 function makeTank(i, x, y, angle) {
   return {
     id: i, x, y, angle, alive: true, cooldown: 0, prevFire: false,
-    controller: state.tanks[i] ? state.tanks[i].controller : "human",   // "human" | "bot" | "external"
+    controller: state.tanks[i] ? state.tanks[i].controller : DEFAULT_CONTROLLERS[i],   // "human" | "bot" | "external"
     input: { up: false, down: false, left: false, right: false, fire: false },
     ai: { timer: 0, aim: null, react: null },
   };
@@ -496,11 +522,20 @@ function draw() {
     ctx.fillText(msg, W / 2, H / 2);
   }
 }
+let lastHud = "", lastBanner = null;
 function drawHud() {
-  document.getElementById("btnP2").textContent = "Player 2: " + (state.tanks[1].controller === "bot" ? "Bot" : "Human");
-  document.getElementById("hud").innerHTML = PLAYERS.map((p, i) =>
+  const label = t => t.controller === "bot" ? "Bot" : t.controller === "external" ? "Script" : "Human";
+  document.getElementById("btnP1").textContent = "Red: " + label(state.tanks[0]);
+  document.getElementById("btnP2").textContent = "Grey: " + label(state.tanks[1]);
+  const touch = matchMedia("(pointer: coarse)").matches;
+  const banner = state.tanks.every(t => t.controller === "bot")
+    ? `Watching two bots. <b>${touch ? "Tap the controls below" : "Press W A S D or Space"}</b> to take over Red.`
+    : state.tanks[0].controller === "human" ? `You are <b>Red</b>. ${touch ? "Use the pad and FIRE." : "W A S D to drive, Space to fire."}` : "";
+  if (banner !== lastBanner) { document.getElementById("banner").innerHTML = banner; lastBanner = banner; }
+  const html = PLAYERS.map((p, i) =>
     `<span class="score"><span class="swatch" style="background:${p.color}"></span>${p.name}${state.tanks[i] && state.tanks[i].controller === "bot" ? " (bot)" : ""}: ${state.scores[i]}</span>`
   ).join("");
+  if (html !== lastHud) { document.getElementById("hud").innerHTML = html; lastHud = html; }
 }
 
 /* =========================================================
@@ -514,23 +549,37 @@ const KEYMAP = {
 const fireQueued = PLAYERS.map(() => false);   // so very quick taps are never lost
 addEventListener("keydown", e => {
   if (KEYMAP[e.code]) { const [p, a] = KEYMAP[e.code]; keyInput[p][a] = true; e.preventDefault();
+    if (state.tanks[p].controller === "bot" && p === 0) state.tanks[p].controller = "human";   // take over Red
     if (a === "fire" && !e.repeat) fireQueued[p] = true; }
-  if (e.code === "KeyB") toggleBot();
+  if (e.code === "KeyB") toggleBot(1);
   if (e.code === "KeyT") toggleAim();
   if (e.code === "KeyN") newRound();
 });
 addEventListener("keyup", e => { if (KEYMAP[e.code]) { const [p, a] = KEYMAP[e.code]; keyInput[p][a] = false; } });
 addEventListener("blur", () => keyInput.forEach(k => Object.keys(k).forEach(a => k[a] = false)));
 
-function toggleBot() {
-  const t = state.tanks[1];
+function toggleBot(i) {
+  const t = state.tanks[i];
   t.controller = t.controller === "bot" ? "human" : "bot";
 }
 function toggleAim() {
   state.showAim = !state.showAim;
   document.getElementById("btnAim").textContent = "Aim lines: " + (state.showAim ? "On" : "Off");
 }
-document.getElementById("btnP2").onclick = e => { toggleBot(); e.target.blur(); };
+document.getElementById("btnP1").onclick = e => { toggleBot(0); e.target.blur(); };
+document.getElementById("btnP2").onclick = e => { toggleBot(1); e.target.blur(); };
+// touch pad drives Red
+for (const btn of document.querySelectorAll("#pad .pbtn")) {
+  const act = btn.dataset.act;
+  const press = e => { e.preventDefault(); btn.setPointerCapture?.(e.pointerId); btn.classList.add("on");
+    if (state.tanks[0].controller === "bot") state.tanks[0].controller = "human";
+    keyInput[0][act] = true; if (act === "fire") fireQueued[0] = true; };
+  const release = e => { btn.classList.remove("on"); keyInput[0][act] = false; };
+  btn.addEventListener("pointerdown", press);
+  btn.addEventListener("pointerup", release);
+  btn.addEventListener("pointercancel", release);
+  btn.addEventListener("contextmenu", e => e.preventDefault());
+}
 document.getElementById("btnAim").onclick = e => { toggleAim(); e.target.blur(); };
 document.getElementById("btnRound").onclick = e => { newRound(); e.target.blur(); };
 document.getElementById("btnReset").onclick = e => { state.scores = state.scores.map(() => 0); newRound(); e.target.blur(); };
