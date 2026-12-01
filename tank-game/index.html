@@ -113,16 +113,16 @@ const PLAYERS = [
 /* Abilities. `chance` is the drop weight (they add up to 100, so it reads as %).
    Abilities only help the tank that uses them; ability bullets never hurt their owner. */
 const ABILITIES = {
-  flash:     { name: "Flash Step",    chance: 14, dur: 2.5, color: "#e0a800", desc: "Triple speed with afterimages." },
-  barrier:   { name: "Barrier",       chance: 13, dur: 3.5, color: "#2fb86a", desc: "Bullets bounce off your shield." },
-  fan:       { name: "Fan Burst",     chance: 13, dur: 0,   color: "#ff8a00", desc: "Fires 7 bullets in a fan." },
-  homing:    { name: "Seeker Rounds", chance: 12, dur: 8,   color: "#e8412f", desc: "Your next 3 shots chase the enemy." },
-  reflect:   { name: "Reflect",       chance: 11, dur: 0.6, color: "#6d7cff", desc: "Turns nearby bullets around and makes them yours." },
-  phase:     { name: "Phase Walk",    chance: 10, dur: 3,   color: "#2ab0e0", desc: "Drive straight through walls." },
-  vanish:    { name: "Vanish",        chance: 9,  dur: 3.5, color: "#8a9096", desc: "Go invisible. Bots lose track of you." },
-  foresight: { name: "Foresight",     chance: 9,  dur: 5,   color: "#e05fc0", desc: "See where every bullet will go and dodge perfectly." },
-  rewind:    { name: "Rewind",        chance: 6,  dur: 0,   color: "#14b8a6", desc: "Jump back to where you were 2 seconds ago." },
-  timestop:  { name: "Time Stop",     chance: 3,  dur: 3,   color: "#8b6cff", desc: "Freezes everything else for 3 seconds. Your shots hang in the air until time moves again." },
+  barrier:   { name: "Barrier",       chance: 14, dur: 3.5, color: "#2fb86a", desc: "Bullets bounce off your shield." },
+  fan:       { name: "Fan Burst",     chance: 14, dur: 0,   color: "#ff8a00", desc: "Fires 7 bullets in a fan." },
+  homing:    { name: "Seeker Rounds", chance: 13, dur: 8,   color: "#e8412f", desc: "Your next 3 shots chase the enemy." },
+  reflect:   { name: "Reflect",       chance: 9,  dur: 0.6, color: "#6d7cff", desc: "Turns nearby bullets around and makes them yours." },
+  phase:     { name: "Phase Walk",    chance: 9,  dur: 3,   color: "#2ab0e0", desc: "Drive straight through walls." },
+  vanish:    { name: "Vanish",        chance: 8,  dur: 3.5, color: "#8a9096", desc: "Go invisible. Bots lose track of you." },
+  foresight: { name: "Foresight",     chance: 8,  dur: 5,   color: "#e05fc0", desc: "See where every bullet will go and dodge perfectly." },
+  rewind:    { name: "Rewind",        chance: 8,  dur: 0,   color: "#14b8a6", desc: "Rewinds the whole battle 2 seconds: every tank and every bullet goes back. Can undo a death." },
+  overclock: { name: "Overclock",     chance: 13, dur: 3,   color: "#19e68c", desc: "The world drops to slow motion while you move at full speed, leaving a rainbow trail." },
+  timestop:  { name: "Time Stop",     chance: 4,  dur: 3,   color: "#8b6cff", desc: "Everything and everyone else freezes for 3 seconds. Your shots hang in the air until time moves again." },
 };
 const ABILITY_KEYS = Object.keys(ABILITIES);
 
@@ -135,7 +135,7 @@ const ctx = canvas.getContext("2d");
 
 const state = {
   maze: null, walls: [], wallGrid: [], tanks: [], bullets: [], particles: [], ghosts: [], fx: [], boxes: [],
-  boxTimer: FIRST_BOX, announce: null, killMsg: null, timeStop: null, slowmo: 0, time: 0,
+  snapshots: [], rewind: null, overclock: null, boxTimer: FIRST_BOX, announce: null, killMsg: null, timeStop: null, slowmo: 0, time: 0,
   scores: PLAYERS.map(() => 0), roundOverTimer: -1, showAim: true, round: 0,
 };
 
@@ -291,6 +291,13 @@ function makeTank(i, x, y, angle) {
   };
 }
 function has(t, k) { return t.ab.active > 0 && t.ab.activeKey === k; }
+// how fast time runs for an owner (0 = frozen by Time Stop, 0.15 = slowed by someone's Overclock)
+const OVERCLOCK_SLOW = 0.15;
+function worldScale(id) {
+  if (state.timeStop) return id === state.timeStop.owner ? 1 : 0;
+  if (state.overclock) return id === state.overclock.owner ? 1 : OVERCLOCK_SLOW;
+  return 1;
+}
 function frozen(t) { return !!state.timeStop && state.timeStop.owner !== t.id; }
 function barrelTip(t) { return [t.x + Math.cos(t.angle) * TANK.barrel, t.y + Math.sin(t.angle) * TANK.barrel]; }
 function ownBullets(t) { return state.bullets.filter(b => b.owner === t.id && !b.extra).length; }
@@ -321,7 +328,7 @@ function rollAbility() {
 }
 function useAbility(t) {
   const ab = t.ab;
-  if (!t.alive || !ab.key || ab.active > 0 || state.timeStop) return false;
+  if (!t.alive || !ab.key || ab.active > 0 || state.timeStop || state.overclock || state.rewind) return false;
   const k = ab.key, A = ABILITIES[k];
   ab.key = null; ab.activeKey = k; ab.active = A.dur || 0.01;
   announce(`${PLAYERS[t.id].name}: ${A.name}!`, A.color, k === "timestop" ? 2 : 1.3);
@@ -330,17 +337,49 @@ function useAbility(t) {
   if (k === "fan") for (let i = -3; i <= 3; i++) spawnBullet(t, t.angle + i * 0.17, { safe: true, extra: true, cause: "fan", color: A.color });
   if (k === "homing") t.homingShots = 3;
   if (k === "vanish") t.vanishSnap = { x: t.x, y: t.y, angle: t.angle };
-  if (k === "rewind") {
-    const target = state.time - 2; let h = t.hist[0];
-    for (const e of t.hist) { if (e.time <= target) h = e; else break; }
-    if (h) {
-      for (const e of t.hist) if (e.time >= h.time) state.ghosts.push({ x: e.x, y: e.y, a: e.a, id: t.id, life: 0.6, max: 0.6, tint: A.color });
-      state.fx.push({ type: "line", x1: t.x, y1: t.y, x2: h.x, y2: h.y, life: 0.7, max: 0.7, color: A.color });
-      t.x = h.x; t.y = h.y; t.angle = h.a; t.hist = [];
-      ring(t.x, t.y, 60, 6, 0.4, A.color);
-    }
-  }
+  if (k === "overclock") state.overclock = { owner: t.id, left: A.dur, total: A.dur };
+  if (k === "rewind") startRewind(t);
   return true;
+}
+/* Rewind: the whole battle plays backwards ~2 seconds (tanks, bullets, even a destroyed tank) */
+const REWIND_SECONDS = 2, REWIND_PLAYBACK = 0.8;
+function snapshot() {
+  if (state.rewind) return;
+  state.snapshots.push({ time: state.time,
+    tanks: state.tanks.map(t => ({ x: t.x, y: t.y, angle: t.angle, alive: t.alive })),
+    bullets: state.bullets.map(b => ({ ...b })) });
+  while (state.snapshots.length && state.snapshots[0].time < state.time - REWIND_SECONDS - 0.3) state.snapshots.shift();
+}
+function startRewind(t) {
+  const frames = state.snapshots.filter(f => f.time >= state.time - REWIND_SECONDS).reverse();
+  if (!frames.length) return;
+  state.rewind = { owner: t.id, frames, idx: 0, elapsed: 0 };
+  state.snapshots = [];
+}
+function applyFrame(f) {
+  f.tanks.forEach((s, i) => {
+    const t = state.tanks[i];
+    if (s.alive && !t.alive) { t.alive = true; ring(s.x, s.y, 40, 4, 0.5, ABILITIES.rewind.color); }
+    t.x = s.x; t.y = s.y; t.angle = s.angle; t.vx = 0; t.vy = 0;
+  });
+  state.bullets = f.bullets.map(b => ({ ...b }));
+}
+function stepRewind(realDt) {
+  const rw = state.rewind;
+  rw.elapsed += realDt;
+  const target = Math.min(rw.frames.length - 1, Math.floor((rw.elapsed / REWIND_PLAYBACK) * rw.frames.length));
+  for (; rw.idx <= target; rw.idx++) {
+    const f = rw.frames[rw.idx];
+    applyFrame(f);
+    if (rw.idx % 3 === 0) for (const t of state.tanks) if (t.alive)
+      state.ghosts.push({ x: t.x, y: t.y, a: t.angle, id: t.id, life: 0.5, max: 0.5, tint: ABILITIES.rewind.color });
+  }
+  if (rw.idx >= rw.frames.length) {
+    state.rewind = null;
+    for (const t of state.tanks) { t.hist = []; t.prevFire = true; }
+    if (state.tanks.filter(t => t.alive).length > 1) { state.roundOverTimer = -1; state.killMsg = null; state.slowmo = 0; }
+    announce("Time rewound", ABILITIES.rewind.color, 1);
+  }
 }
 function updateAbility(t, dt) {
   const ab = t.ab;
@@ -471,9 +510,9 @@ function bulletFutures(t, horizon) {
 }
 function simulateSafety(t, inp, F) {
   const s = { x: t.x, y: t.y }; let a = t.angle, min = Infinity;
-  const fast = has(t, "flash") ? 2.6 : 1, phase = has(t, "phase");
-  const turn = ((inp.right ? 1 : 0) - (inp.left ? 1 : 0)) * TANK.turnSpeed * (fast > 1 ? 1.5 : 1);
-  const v = ((inp.up ? TANK.speed : 0) - (inp.down ? TANK.backSpeed : 0)) * fast;
+  const phase = has(t, "phase");
+  const turn = ((inp.right ? 1 : 0) - (inp.left ? 1 : 0)) * TANK.turnSpeed;
+  const v = (inp.up ? TANK.speed : 0) - (inp.down ? TANK.backSpeed : 0);
   for (let k = 0; k < F.steps; k++) {
     a += turn * 0.05; s.x += Math.cos(a) * v * 0.05; s.y += Math.sin(a) * v * 0.05;
     if (!phase) resolveCircleWalls(s, TANK.radius);
@@ -588,19 +627,19 @@ function botThink(t, dt) {
   if (k && !state.timeStop && ai.abilityDelay <= 0) {
     let use = false;
     if (k === "timestop")  use = (ai.aim !== null && dist < 480) || danger;
-    if (k === "flash")     use = danger || (ai.aim === null && pathLen >= 4);
     if (k === "phase")     use = danger || (ai.aim === null && pathLen >= 3);
     if (k === "barrier")   use = danger || threat < SAFE + 8;
     if (k === "foresight") use = threat < 70 || state.bullets.length >= 4;
     if (k === "fan")       use = canShoot || (ai.aim !== null && dist < 220);
     if (k === "homing")    use = dist < 420 || ai.aim !== null;
     if (k === "rewind")    use = danger;
+    if (k === "overclock") use = danger || (ai.aim !== null && dist < 500);
     if (k === "reflect")   use = threat < 36;
     if (k === "vanish")    use = danger || dist < 320;
     // holding too long: bots get impatient and use it anyway
     const held = state.time - t.ab.gotAt;
-    if (held > 7 && ["flash", "phase", "vanish", "foresight", "homing", "barrier"].includes(k)) use = true;
-    if (held > 7 && ["timestop", "fan"].includes(k) && ai.aim !== null) use = true;
+    if (held > 7 && ["phase", "vanish", "foresight", "homing", "barrier"].includes(k)) use = true;
+    if (held > 7 && ["timestop", "fan", "overclock"].includes(k) && ai.aim !== null) use = true;
     if (held > 7 && ["rewind", "reflect"].includes(k) && threat < 60) use = true;
     if (use) { inp.ability = true; ai.abilityDelay = 0.4; }
   }
@@ -613,7 +652,7 @@ function botThink(t, dt) {
 function newRound() {
   state.maze = generateMaze(); buildWalls();
   state.bullets = []; state.particles = []; state.ghosts = []; state.fx = []; state.boxes = [];
-  state.boxTimer = FIRST_BOX; state.timeStop = null; state.slowmo = 0; state.killMsg = null;
+  state.boxTimer = FIRST_BOX; state.timeStop = null; state.overclock = null; state.rewind = null; state.snapshots = []; state.slowmo = 0; state.killMsg = null;
   state.roundOverTimer = -1; state.round++;
   const cells = []; for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) cells.push([c, r]);
   const chosen = [];
@@ -631,6 +670,7 @@ function killTank(t, b) {
   t.alive = false;
   explode(t.x, t.y, PLAYERS[t.id].color);
   if (state.timeStop && state.timeStop.owner === t.id) state.timeStop = null;
+  if (state.overclock && state.overclock.owner === t.id) state.overclock = null;
   const killer = PLAYERS[b.owner].name, victim = PLAYERS[t.id].name;
   const how = b.cause ? ABILITIES[b.cause].name : null;
   state.killMsg = {
@@ -647,7 +687,18 @@ function update(realDt) {
   // slow motion after a kill
   let dt = realDt;
   if (state.slowmo > 0) { state.slowmo -= realDt; dt = realDt * 0.3; }
+  if (state.rewind) {   // the battle is playing backwards; nothing else moves
+    stepRewind(realDt);
+    for (const g of state.ghosts) g.life -= realDt;
+    state.ghosts = state.ghosts.filter(g => g.life > 0);
+    if (state.announce && (state.announce.life -= realDt) <= 0) state.announce = null;
+    return;
+  }
   state.time += dt;
+  if (state.overclock) {
+    state.overclock.left -= dt;
+    if (state.overclock.left <= 0) { state.overclock = null; announce("Back to normal speed", ABILITIES.overclock.color, 0.8, true); }
+  }
 
   if (state.timeStop) {
     state.timeStop.left -= dt;
@@ -671,9 +722,9 @@ function update(realDt) {
         const prev = act === "fire" ? t.prevFire : t.prevAbility;
         if (q[act]) { if (prev) t.input[act] = false; else { t.input[act] = true; q[act] = false; } }
       }
-    } else if (t.controller === "bot") botThink(t, dt);
+    } else if (t.controller === "bot") botThink(t, dt * worldScale(t.id));
   }
-  for (const t of state.tanks) if (t.alive && !frozen(t)) { updateTank(t, dt); updateAbility(t, dt); checkBoxPickup(t); }
+  for (const t of state.tanks) if (t.alive && !frozen(t)) { const tdt = dt * worldScale(t.id); updateTank(t, tdt); updateAbility(t, tdt); checkBoxPickup(t); }
 
   // tank vs tank
   const alive = state.tanks.filter(t => t.alive);
@@ -690,9 +741,10 @@ function update(realDt) {
   const ts = state.timeStop;
   for (const b of state.bullets) {
     if (ts && !(b.owner === ts.owner && state.time - b.born < 0.15)) continue;   // frozen in time
-    b.age += dt;
-    if (b.homing) steerHoming(b, dt);
-    let remaining = BULLET.speed * dt;
+    const bdt = ts ? dt : dt * worldScale(b.owner);
+    b.age += bdt;
+    if (b.homing) steerHoming(b, bdt);
+    let remaining = BULLET.speed * bdt;
     while (remaining > 0 && !b.dead) {
       const s = Math.min(BULLET.step * 2, remaining); remaining -= s;
       moveBullet(b, s);
@@ -724,6 +776,7 @@ function update(realDt) {
   if (state.announce && (state.announce.life -= realDt) <= 0) state.announce = null;
   if (state.killMsg && (state.killMsg.life -= realDt) <= 0) state.killMsg = null;
 
+  snapshot();
   // round end
   if (state.roundOverTimer < 0 && state.tanks.filter(t => t.alive).length <= 1) state.roundOverTimer = ROUND_END_DELAY;
   if (state.roundOverTimer >= 0) {
@@ -736,11 +789,11 @@ function update(realDt) {
   }
 }
 function updateTank(t, dt) {
-  const inp = t.input, fast = has(t, "flash") ? 2.6 : 1;
+  const inp = t.input;
   const px = t.x, py = t.y;
   const turn = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
-  t.angle = wrapAngle(t.angle + turn * TANK.turnSpeed * (fast > 1 ? 1.5 : 1) * dt);
-  const v = ((inp.up ? TANK.speed : 0) - (inp.down ? TANK.backSpeed : 0)) * fast;
+  t.angle = wrapAngle(t.angle + turn * TANK.turnSpeed * dt);
+  const v = (inp.up ? TANK.speed : 0) - (inp.down ? TANK.backSpeed : 0);
   t.x += Math.cos(t.angle) * v * dt; t.y += Math.sin(t.angle) * v * dt;
   if (!has(t, "phase")) resolveCircleWalls(t, TANK.radius);
   clampArena(t);
@@ -752,9 +805,9 @@ function updateTank(t, dt) {
   if (inp.ability && !t.prevAbility) useAbility(t);
   t.prevAbility = inp.ability;
 
-  if (has(t, "flash")) {
+  if (has(t, "overclock")) {
     t.ghostT -= dt;
-    if (t.ghostT <= 0) { t.ghostT = 0.03; state.ghosts.push({ x: t.x, y: t.y, a: t.angle, id: t.id, life: 0.3, max: 0.3, tint: ABILITIES.flash.color }); }
+    if (t.ghostT <= 0) { t.ghostT = 0.022; state.ghosts.push({ x: t.x, y: t.y, a: t.angle, id: t.id, life: 0.7, max: 0.7, tint: `hsl(${(state.time * 700) % 360},100%,55%)` }); }
   }
   t.hist.push({ time: state.time, x: t.x, y: t.y, a: t.angle });
   while (t.hist.length && t.hist[0].time < state.time - 3) t.hist.shift();
@@ -893,6 +946,31 @@ function draw() {
     ctx.fillText(ts.left.toFixed(1) + "s", W - 20, 36); ctx.restore();
   }
 
+  // Overclock: world tinted and slow, the user drawn sharp on top
+  const oc = state.overclock;
+  if (oc) {
+    const o = state.tanks[oc.owner];
+    ctx.save(); ctx.fillStyle = "rgba(0,200,140,0.08)"; ctx.fillRect(0, 0, W, H);
+    const g = ctx.createRadialGradient(W / 2, H / 2, H * 0.3, W / 2, H / 2, W * 0.7);
+    g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(0,60,40,0.35)");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); ctx.restore();
+    if (o.alive) drawTank(o);
+    ctx.save(); ctx.fillStyle = ABILITIES.overclock.color; ctx.font = "bold 22px system-ui, sans-serif"; ctx.textAlign = "right";
+    ctx.fillText(oc.left.toFixed(1) + "s", W - 20, 36); ctx.restore();
+  }
+  // Rewind: VHS-style tape rewind over the whole arena
+  if (state.rewind) {
+    ctx.save();
+    ctx.fillStyle = "rgba(20,184,166,0.16)"; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "rgba(0,0,0,0.08)";
+    for (let y = (state.rewind.elapsed * 400) % 6; y < H; y += 6) ctx.fillRect(0, y, W, 2);
+    const band = (state.rewind.elapsed * 900) % H;
+    ctx.fillStyle = "rgba(255,255,255,0.25)"; ctx.fillRect(0, band, W, 14);
+    ctx.fillStyle = "#fff"; ctx.strokeStyle = "#0b4f48"; ctx.lineWidth = 5;
+    ctx.font = "900 30px system-ui, sans-serif"; ctx.textAlign = "center";
+    ctx.strokeText("◀◀ REWIND", W / 2, H - 40); ctx.fillText("◀◀ REWIND", W / 2, H - 40);
+    ctx.restore();
+  }
   // ability callout
   const an = state.announce;
   if (an) {
