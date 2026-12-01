@@ -43,6 +43,13 @@ Every 5 seconds a "?" box drops (the first one 2 seconds into the round) on a ra
 
 Abilities only help the tank that uses them. Bullets fired by an ability never hurt their owner.
 
+## Sprays (toxic emoji taunts)
+Tanks spray emojis on the ground to mess with each other. Each spray fades out after 2 seconds. Turn sprays on or off with the button or `G`.
+- Kill: 😂 🤡 💀 🥱 😎 🫵. Enemy shoots itself: 🤡 😂 💀 🫵
+- Dodge by a hair: 😏 🥱 😎 👋 🤭
+- Uses an ultimate: 😈 🗿 😤 🤫. Enemy's Time Stop or Overclock runs out without a kill: 🤡 🥱
+- Grabs a box: 🤑 😏 🎁. Bullets bounce off its Barrier: 🥱 😴 💅. Reflects bullets: 🙃 📦 🫵. Rewinds out of death: 😜 🤭 🙃
+
 ## Recording clips
 - Every kill plays in slow motion and shows who made the kill and with which ability.
 - **Clean view** (or `C`) hides the buttons and text so only the arena and scores show.
