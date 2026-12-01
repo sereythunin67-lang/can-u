@@ -129,14 +129,14 @@ const PLAYERS = [
 const ABILITIES = {
   barrier:   { name: "Barrier",       chance: 19, dur: 3.5, color: "#2fb86a", desc: "Bullets bounce off your shield." },
   fan:       { name: "Fan Burst",     chance: 19, dur: 0,   color: "#ff8a00", desc: "Fires 7 bullets in a fan." },
-  homing:    { name: "Seeker Rounds", chance: 2, dur: 8,   color: "#e8412f", desc: "Your next 3 shots chase the enemy." },
+  homing:    { name: "Seeker Rounds", chance: 2, dur: 8,   color: "#e8412f", desc: "Your next 3 shots steer through the maze after the enemy. Each one lasts 5 seconds." },
   reflect:   { name: "Reflect",       chance: 12,  dur: 0.6, color: "#6d7cff", desc: "Turns nearby bullets around and makes them yours." },
   phase:     { name: "Phase Walk",    chance: 12,  dur: 3,   color: "#2ab0e0", desc: "Drive straight through walls." },
   vanish:    { name: "Vanish",        chance: 11,  dur: 3.5, color: "#8a9096", desc: "Go invisible. Bots lose track of you." },
   foresight: { name: "Foresight",     chance: 9,  dur: 5,   color: "#e05fc0", desc: "See where every bullet will go and dodge perfectly." },
   rewind:    { name: "Rewind",        chance: 9,  dur: 0,   color: "#14b8a6", desc: "Rewinds the whole battle 2 seconds: every tank and every bullet goes back. Can undo a death." },
   overclock: { name: "Overclock",     chance: 3, dur: 3,   color: "#19e68c", desc: "The world drops to slow motion while you move at double speed, leaving a rainbow trail." },
-  timestop:  { name: "Time Stop",     chance: 4,  dur: 3,   color: "#8b6cff", desc: "Everything and everyone else freezes for 3 seconds. Your shots hang in the air until time moves again." },
+  timestop:  { name: "Time Stop",     chance: 4,  dur: 3,   color: "#8b6cff", desc: "Everything and everyone else freezes for 3 seconds. Your shots fly up to the frozen enemy and hang in mid-air until time moves again." },
 };
 const ABILITY_KEYS = Object.keys(ABILITIES);
 
@@ -352,7 +352,8 @@ function fire(t) {
   if (!t.alive || t.cooldown > 0 || frozen(t)) return;
   const homing = t.homingShots > 0;
   if (!homing && ownBullets(t) >= BULLET.maxPerTank) return;
-  if (homing) { t.homingShots--; spawnBullet(t, t.angle, { homing: true, safe: true, extra: true, cause: "homing", color: ABILITIES.homing.color }); }
+  if (homing) { t.homingShots--; spawnBullet(t, t.angle, { homing: true, safe: true, extra: true, cause: "homing", color: ABILITIES.homing.color });
+    state.bullets[state.bullets.length - 1].maxLife = SEEKER.life; }
   else spawnBullet(t, t.angle, { cause: t.ab.active > 0 ? t.ab.activeKey : null });
   t.cooldown = BULLET.cooldown;
   t.recoil = 1; t.speed -= 25;   // a little kick back
@@ -444,6 +445,8 @@ function doReflect(t) {
     }
   }
 }
+// Seeker rounds: route through the maze toward the nearest visible enemy, turning hard around corners
+const SEEKER = { life: 5, turnRate: 5, retarget: 0.1 };
 function steerHoming(b, dt) {
   let best = null, bd = Infinity;
   for (const t of state.tanks) {
@@ -451,9 +454,26 @@ function steerHoming(b, dt) {
     const d = Math.hypot(t.x - b.x, t.y - b.y); if (d < bd) { bd = d; best = t; }
   }
   if (!best) return;
-  const cur = Math.atan2(b.vy, b.vx), want = Math.atan2(best.y - b.y, best.x - b.x);
-  const turn = Math.max(-2.6 * dt, Math.min(2.6 * dt, wrapAngle(want - cur)));
+  b.goalT = (b.goalT ?? 0) - dt;
+  if (b.goalT <= 0 || !b.goal) {
+    b.goalT = SEEKER.retarget;
+    if (clearLine(b.x, b.y, best.x, best.y, BULLET.radius + 1)) b.goal = [best.x, best.y];
+    else {
+      const r = routeTo(cellOf(b.x, b.y), cellOf(best.x, best.y));
+      b.goal = [best.x, best.y];
+      if (r && r.path.length) {
+        const pts = r.path.map((c, i) => i === r.path.length - 1 ? [best.x, best.y] : cellCenter(...c));
+        b.goal = pts[0];
+        for (let i = Math.min(pts.length, 5) - 1; i >= 0; i--)
+          if (clearLine(b.x, b.y, pts[i][0], pts[i][1], BULLET.radius + 1)) { b.goal = pts[i]; break; }
+      }
+    }
+  }
+  const cur = Math.atan2(b.vy, b.vx), want = Math.atan2(b.goal[1] - b.y, b.goal[0] - b.x);
+  const turn = clamp(wrapAngle(want - cur), -SEEKER.turnRate * dt, SEEKER.turnRate * dt);
   b.vx = Math.cos(cur + turn); b.vy = Math.sin(cur + turn);
+  b.trail = b.trail || [];
+  b.trail.push(b.x, b.y); if (b.trail.length > 24) b.trail.splice(0, 2);
 }
 
 /* =========================================================
@@ -627,7 +647,9 @@ function botThink(t, dt) {
   if (!foes.length) { t.input = inp; return; }
   const foe = foes.reduce((a, b) => Math.hypot(a.x - t.x, a.y - t.y) < Math.hypot(b.x - t.x, b.y - t.y) ? a : b);
   // human-like: sees the screen a reaction-time late, partly leads, follows 1 bounce. Foresight = full sight.
-  const human = state.botSkill === "human" && !has(t, "foresight");
+  const myStop = state.timeStop && state.timeStop.owner === t.id;
+  // during its own Time Stop the enemy is frozen: no pressure, so the bot aims calmly (no human wobble or lag)
+  const human = state.botSkill === "human" && !has(t, "foresight") && !myStop;
   const view = human ? perceivedView(t) : null;
   let tg = believed(foe);
   if (human && !(has(foe, "vanish") && foe.vanishSnap)) {
@@ -636,7 +658,6 @@ function botThink(t, dt) {
   }
   const dist = Math.hypot(tg.x - t.x, tg.y - t.y);
   const [tx, ty] = barrelTip(t);
-  const myStop = state.timeStop && state.timeStop.owner === t.id;
   const maxB = human ? HUMAN.bounceSight : Infinity;
 
   // ---- attack: look for a shot (human-like: direct or one bank) that leads the target
@@ -673,7 +694,12 @@ function botThink(t, dt) {
     ? state.boxes.reduce((a, b) => Math.hypot(a.x - t.x, a.y - t.y) < Math.hypot(b.x - t.x, b.y - t.y) ? a : b) : null;
   // while an attack ability is running, go on the offensive instead of looting
   const attacking = ["phase", "vanish", "barrier", "overclock"].some(k => has(t, k)) || myStop;
-  if (attacking && !(ai.aim !== null && ammo && dist < 180)) {
+  if (myStop && ai.aim !== null) {
+    // Time Stop: stand still, settle the barrel on the shot and empty the clip; the bullets hang in the air
+    const d = wrapAngle(ai.aim - t.angle);
+    inp.turn = clamp(d * 4, -1, 1);
+    inp.throttle = 0;
+  } else if (attacking && !(ai.aim !== null && ammo && dist < 180)) {
     if (has(t, "phase")) steerTo(t, inp, tg.x, tg.y, true);        // straight through the walls at them
     else pathLen = driveRoute(t, inp, [tg.x, tg.y]);               // close the distance for a point-blank shot
     if (ai.aim !== null) { const d = wrapAngle(ai.aim + ai.noise - t.angle); if (Math.abs(d) < 0.6) inp.turn = clamp(d * 3.5, -1, 1); }
@@ -852,7 +878,12 @@ function update(realDt) {
   // bullets
   const ts = state.timeStop;
   for (const b of state.bullets) {
-    if (ts && !(b.owner === ts.owner && state.time - b.born < 0.15)) continue;   // frozen in time
+    if (ts) {
+      // Time Stop: the user's bullets fly until they're right in front of a frozen enemy, then hang in mid-air
+      if (b.owner !== ts.owner || b.parked) continue;
+      const near = state.tanks.some(o => o.alive && o.id !== ts.owner && Math.hypot(o.x - b.x, o.y - b.y) < 42);
+      if (near || state.time - b.born > 1.2) { b.parked = true; continue; }
+    } else if (b.parked) b.parked = false;
     const bdt = ts ? dt : dt * worldScale(b.owner);
     b.age += bdt;
     if (b.homing) steerHoming(b, bdt);
@@ -876,7 +907,10 @@ function update(realDt) {
         killTank(t, b, frameStart + dt * (travel - remaining) / travel); b.dead = true; break;
       }
     }
-    if (b.age > BULLET.life) b.dead = true;
+    if (b.age > (b.maxLife || BULLET.life)) {
+      b.dead = true;
+      if (b.maxLife) sparks(b.x, b.y, b.color || "#e8412f", 10);   // seeker fizzles out
+    }
   }
   state.bullets = state.bullets.filter(b => !b.dead);
 
@@ -1002,6 +1036,13 @@ function drawBox(b) {
   ctx.restore();
 }
 function drawBullet(b) {
+  if (b.homing && b.trail && b.trail.length > 3) {   // missile trail, fading as the 5 seconds run out
+    ctx.save(); ctx.strokeStyle = b.color; ctx.lineWidth = 2; ctx.lineCap = "round";
+    ctx.globalAlpha = 0.45 * Math.max(0.2, 1 - b.age / (b.maxLife || 5));
+    ctx.beginPath(); ctx.moveTo(b.trail[0], b.trail[1]);
+    for (let i = 2; i < b.trail.length; i += 2) ctx.lineTo(b.trail[i], b.trail[i + 1]);
+    ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.restore();
+  }
   ctx.fillStyle = b.color || "#111";
   if (b.homing) { ctx.save(); ctx.shadowColor = b.color; ctx.shadowBlur = 8; }
   ctx.beginPath(); ctx.arc(b.x, b.y, BULLET.radius + (b.homing ? 1 : 0), 0, Math.PI * 2); ctx.fill();

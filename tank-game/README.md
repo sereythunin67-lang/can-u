@@ -32,14 +32,14 @@ Every 5 seconds a "?" box drops (the first one 2 seconds into the round) on a ra
 |---|---|---|
 | Barrier | 19% | Bullets bounce off your shield |
 | Fan Burst | 19% | Fires 7 bullets in a fan |
-| Seeker Rounds | 2% | Your next 3 shots chase the enemy |
+| Seeker Rounds | 2% | Your next 3 shots steer through the maze after the enemy, and each one fizzles out after 5 seconds |
 | Reflect | 12% | Turns nearby bullets around and makes them yours |
 | Phase Walk | 12% | Drive straight through walls |
 | Vanish | 11% | Go invisible; bots lose track of you |
 | Foresight | 9% | See where every bullet will go |
 | Rewind | 9% | The whole battle plays backwards 2 seconds: every tank and bullet, and it can undo a death |
 | Overclock | 3% | The world drops to slow motion while you move at double speed with a rainbow trail |
-| Time Stop | 4% | Everything and everyone else freezes for 3 seconds |
+| Time Stop | 4% | Everything and everyone else freezes for 3 seconds. Your shots fly up to the frozen enemy and hang in mid-air until time moves again |
 
 Abilities only help the tank that uses them. Bullets fired by an ability never hurt their owner.
 
