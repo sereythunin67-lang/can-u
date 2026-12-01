@@ -881,8 +881,8 @@ function update(realDt) {
     if (ts) {
       // Time Stop: the user's bullets fly until they're right in front of a frozen enemy, then hang in mid-air
       if (b.owner !== ts.owner || b.parked) continue;
-      const near = state.tanks.some(o => o.alive && o.id !== ts.owner && Math.hypot(o.x - b.x, o.y - b.y) < 42);
-      if (near || state.time - b.born > 1.2) { b.parked = true; continue; }
+      const near = state.tanks.some(o => o.alive && o.id !== ts.owner && Math.hypot(o.x - b.x, o.y - b.y) < 34);
+      if (near) { b.parked = true; continue; }
     } else if (b.parked) b.parked = false;
     const bdt = ts ? dt : dt * worldScale(b.owner);
     b.age += bdt;
