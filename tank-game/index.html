@@ -115,14 +115,14 @@ const PLAYERS = [
 /* Abilities. `chance` is the drop weight (they add up to 100, so it reads as %).
    Abilities only help the tank that uses them; ability bullets never hurt their owner. */
 const ABILITIES = {
-  barrier:   { name: "Barrier",       chance: 16, dur: 3.5, color: "#2fb86a", desc: "Bullets bounce off your shield." },
-  fan:       { name: "Fan Burst",     chance: 16, dur: 0,   color: "#ff8a00", desc: "Fires 7 bullets in a fan." },
-  homing:    { name: "Seeker Rounds", chance: 15, dur: 8,   color: "#e8412f", desc: "Your next 3 shots chase the enemy." },
-  reflect:   { name: "Reflect",       chance: 10,  dur: 0.6, color: "#6d7cff", desc: "Turns nearby bullets around and makes them yours." },
-  phase:     { name: "Phase Walk",    chance: 10,  dur: 3,   color: "#2ab0e0", desc: "Drive straight through walls." },
-  vanish:    { name: "Vanish",        chance: 9,  dur: 3.5, color: "#8a9096", desc: "Go invisible. Bots lose track of you." },
+  barrier:   { name: "Barrier",       chance: 19, dur: 3.5, color: "#2fb86a", desc: "Bullets bounce off your shield." },
+  fan:       { name: "Fan Burst",     chance: 19, dur: 0,   color: "#ff8a00", desc: "Fires 7 bullets in a fan." },
+  homing:    { name: "Seeker Rounds", chance: 2, dur: 8,   color: "#e8412f", desc: "Your next 3 shots chase the enemy." },
+  reflect:   { name: "Reflect",       chance: 12,  dur: 0.6, color: "#6d7cff", desc: "Turns nearby bullets around and makes them yours." },
+  phase:     { name: "Phase Walk",    chance: 12,  dur: 3,   color: "#2ab0e0", desc: "Drive straight through walls." },
+  vanish:    { name: "Vanish",        chance: 11,  dur: 3.5, color: "#8a9096", desc: "Go invisible. Bots lose track of you." },
   foresight: { name: "Foresight",     chance: 9,  dur: 5,   color: "#e05fc0", desc: "See where every bullet will go and dodge perfectly." },
-  rewind:    { name: "Rewind",        chance: 8,  dur: 0,   color: "#14b8a6", desc: "Rewinds the whole battle 2 seconds: every tank and every bullet goes back. Can undo a death." },
+  rewind:    { name: "Rewind",        chance: 9,  dur: 0,   color: "#14b8a6", desc: "Rewinds the whole battle 2 seconds: every tank and every bullet goes back. Can undo a death." },
   overclock: { name: "Overclock",     chance: 3, dur: 3,   color: "#19e68c", desc: "The world drops to slow motion while you move at double speed, leaving a rainbow trail." },
   timestop:  { name: "Time Stop",     chance: 4,  dur: 3,   color: "#8b6cff", desc: "Everything and everyone else freezes for 3 seconds. Your shots hang in the air until time moves again." },
 };

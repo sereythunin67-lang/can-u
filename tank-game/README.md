@@ -30,14 +30,14 @@ Every 5 seconds a "?" box drops (the first one 2 seconds into the round) on a ra
 
 | Ability | Chance | What it does |
 |---|---|---|
-| Barrier | 16% | Bullets bounce off your shield |
-| Fan Burst | 16% | Fires 7 bullets in a fan |
-| Seeker Rounds | 15% | Your next 3 shots chase the enemy |
-| Reflect | 10% | Turns nearby bullets around and makes them yours |
-| Phase Walk | 10% | Drive straight through walls |
-| Vanish | 9% | Go invisible; bots lose track of you |
+| Barrier | 19% | Bullets bounce off your shield |
+| Fan Burst | 19% | Fires 7 bullets in a fan |
+| Seeker Rounds | 2% | Your next 3 shots chase the enemy |
+| Reflect | 12% | Turns nearby bullets around and makes them yours |
+| Phase Walk | 12% | Drive straight through walls |
+| Vanish | 11% | Go invisible; bots lose track of you |
 | Foresight | 9% | See where every bullet will go |
-| Rewind | 8% | The whole battle plays backwards 2 seconds: every tank and bullet, and it can undo a death |
+| Rewind | 9% | The whole battle plays backwards 2 seconds: every tank and bullet, and it can undo a death |
 | Overclock | 3% | The world drops to slow motion while you move at double speed with a rainbow trail |
 | Time Stop | 4% | Everything and everyone else freezes for 3 seconds |
 
