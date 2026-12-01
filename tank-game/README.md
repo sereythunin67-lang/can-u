@@ -26,7 +26,7 @@ Download `index.html` and double-click it to open it in Chrome, Edge, or Firefox
 To change the speeds, the bullet count, or the maze size, edit the `TANK` / `BULLET` / `CELL` values near the top of `index.html`.
 
 ## Mystery boxes and abilities
-Every 10 seconds a "?" box drops on a random spot in the maze, with up to 3 on the map at once. Drive over one to get a random ability. Rare abilities have a lower chance. You hold one ability at a time, and you press **E** (Red) or **.** / **/** (Grey) to use it. On a phone, tap **ABILITY**.
+Every 5 seconds a "?" box drops (the first one 2 seconds into the round) on a random spot in the maze, with up to 3 on the map at once. Drive over one to get a random ability. Rare abilities have a lower chance. You hold one ability at a time, and you press **E** (Red) or **.** / **/** (Grey) to use it. On a phone, tap **ABILITY**.
 
 | Ability | Chance | What it does |
 |---|---|---|

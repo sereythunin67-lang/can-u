@@ -79,7 +79,7 @@
   <b>Red:</b> <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move &nbsp; <kbd>Space</kbd> or <kbd>Q</kbd> fire &nbsp; <kbd>E</kbd> ability &nbsp;&nbsp;
   <b>Grey:</b> <kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> move &nbsp; <kbd>M</kbd> or <kbd>Enter</kbd> fire &nbsp; <kbd>.</kbd> or <kbd>/</kbd> ability<br>
   <kbd>B</kbd> bot on/off for Grey &nbsp; <kbd>T</kbd> aim lines &nbsp; <kbd>N</kbd> new round &nbsp; <kbd>C</kbd> clean view<br>
-  A mystery box drops somewhere in the maze every 10 seconds. Drive over it to get a random ability.
+  A mystery box drops somewhere in the maze every 5 seconds. Drive over it to get a random ability.
   Bullets bounce off walls and can hit you too. Last tank standing wins the round.
 </div>
 <div id="legend"></div>
@@ -101,7 +101,8 @@ const BULLET = {
   selfSafeTime: 0.12,   // a bullet can't hit its owner right as it leaves the barrel
 };
 const ROUND_END_DELAY = 3;
-const BOX_INTERVAL = 10;     // seconds between mystery box drops
+const BOX_INTERVAL = 5;      // seconds between mystery box drops
+const FIRST_BOX = 2;         // first box of each round drops this fast
 const BOX_MAX = 3;           // most boxes on the map at once
 const DEFAULT_CONTROLLERS = ["bot", "bot"];   // watch mode; press a Red key or tap the pad to take over Red
 const PLAYERS = [
@@ -134,7 +135,7 @@ const ctx = canvas.getContext("2d");
 
 const state = {
   maze: null, walls: [], wallGrid: [], tanks: [], bullets: [], particles: [], ghosts: [], fx: [], boxes: [],
-  boxTimer: BOX_INTERVAL, announce: null, killMsg: null, timeStop: null, slowmo: 0, time: 0,
+  boxTimer: FIRST_BOX, announce: null, killMsg: null, timeStop: null, slowmo: 0, time: 0,
   scores: PLAYERS.map(() => 0), roundOverTimer: -1, showAim: true, round: 0,
 };
 
@@ -541,7 +542,7 @@ function botThink(t, dt) {
   const myCell = cellOf(t.x, t.y);
   const box = !t.ab.key && t.ab.active <= 0 && state.boxes.length
     ? state.boxes.reduce((a, b) => Math.hypot(a.x - t.x, a.y - t.y) < Math.hypot(b.x - t.x, b.y - t.y) ? a : b) : null;
-  if (box && !canShoot) {
+  if (box && !(canShoot && dist < 250)) {
     // no ability yet: race for the nearest mystery box (still shoots if a shot lines up)
     if (has(t, "phase")) steerTo(t, inp, box.x, box.y, true);
     else {
@@ -612,7 +613,7 @@ function botThink(t, dt) {
 function newRound() {
   state.maze = generateMaze(); buildWalls();
   state.bullets = []; state.particles = []; state.ghosts = []; state.fx = []; state.boxes = [];
-  state.boxTimer = BOX_INTERVAL; state.timeStop = null; state.slowmo = 0; state.killMsg = null;
+  state.boxTimer = FIRST_BOX; state.timeStop = null; state.slowmo = 0; state.killMsg = null;
   state.roundOverTimer = -1; state.round++;
   const cells = []; for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) cells.push([c, r]);
   const chosen = [];
