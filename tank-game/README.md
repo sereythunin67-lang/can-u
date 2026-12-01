@@ -20,7 +20,7 @@ Download `index.html` and double-click it to open it in Chrome, Edge, or Firefox
 - **Shooting:** the bullet comes out of the barrel tip. Each tank can have at most 5 bullets on screen, with a short wait between shots.
 - **Bouncing:** a bullet moves in 2-pixel steps. When it touches a wall, it flips its left-right or up-down direction. Each bullet disappears after 9 seconds.
 - **Hits:** any bullet kills any tank it touches, including the tank that fired it. The 0.12-second grace period only covers the moment the bullet leaves the barrel.
-- **Rounds:** when only one tank is left, it gets a point and a new maze is made.
+- **Rounds:** whoever dies first loses, even by a millisecond. Hits are timed to the exact moment inside the frame. It's only a draw if both tanks are hit at exactly the same instant.
 - **Bot:** tests many angles, including bounce shots, to find one that hits you. If it can't find one, it drives toward you through the maze, and it backs away from bullets coming at it.
 
 To change the speeds, the bullet count, or the maze size, edit the `TANK` / `BULLET` / `CELL` values near the top of `index.html`.

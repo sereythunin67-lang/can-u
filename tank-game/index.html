@@ -404,7 +404,7 @@ function stepRewind(realDt) {
   if (rw.idx >= rw.frames.length) {
     state.rewind = null;
     for (const t of state.tanks) { t.hist = []; t.prevFire = true; }
-    if (state.tanks.filter(t => t.alive).length > 1) { state.roundOverTimer = -1; state.killMsg = null; state.slowmo = 0; }
+    if (state.tanks.filter(t => t.alive).length > 1) { state.roundOverTimer = -1; state.killMsg = null; state.slowmo = 0; state.roundWinner = null; state.firstDeath = null; }
     announce("Time rewound", ABILITIES.rewind.color, 1);
   }
 }
@@ -708,7 +708,7 @@ function newRound() {
   state.maze = generateMaze(); buildWalls();
   state.bullets = []; state.particles = []; state.ghosts = []; state.fx = []; state.boxes = [];
   state.boxTimer = FIRST_BOX; state.timeStop = null; state.overclock = null; state.rewind = null; state.snapshots = []; state.slowmo = 0; state.killMsg = null;
-  state.roundOverTimer = -1; state.round++;
+  state.roundOverTimer = -1; state.round++; state.roundWinner = null; state.firstDeath = null; state.deaths = [];
   const cells = []; for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) cells.push([c, r]);
   const chosen = [];
   for (let i = 0; i < PLAYERS.length; i++) {
@@ -721,14 +721,18 @@ function newRound() {
   }
   state.tanks = chosen.map(([c, r], i) => { const [x, y] = cellCenter(c, r); return makeTank(i, x, y, (rand(4) * Math.PI) / 2); });
 }
-function killTank(t, b) {
-  t.alive = false;
+// hitTime = the exact moment inside the frame the bullet touched the tank (used to decide who died first)
+function killTank(t, b, hitTime = state.time) {
+  t.alive = false; t.diedAt = hitTime;
+  state.deaths.push(t);
   explode(t.x, t.y, PLAYERS[t.id].color);
   if (state.timeStop && state.timeStop.owner === t.id) state.timeStop = null;
   if (state.overclock && state.overclock.owner === t.id) state.overclock = null;
   const killer = PLAYERS[b.owner].name, victim = PLAYERS[t.id].name;
   const how = b.cause ? ABILITIES[b.cause].name : null;
-  state.killMsg = {
+  // the kill message always describes the death that decided the round (the first one)
+  const decided = state.roundWinner !== null || state.deaths.some(d => d !== t && d.diedAt < hitTime);
+  if (!decided) state.killMsg = {
     text: b.owner === t.id ? `${victim} got hit by its own bullet` : `${killer} took out ${victim}${how ? " with " + how : ""}`,
     color: how ? ABILITIES[b.cause].color : PLAYERS[b.owner].color, life: 3,
   };
@@ -799,7 +803,8 @@ function update(realDt) {
     const bdt = ts ? dt : dt * worldScale(b.owner);
     b.age += bdt;
     if (b.homing) steerHoming(b, bdt);
-    let remaining = BULLET.speed * bdt;
+    const travel = BULLET.speed * bdt, frameStart = state.time - dt;
+    let remaining = travel;
     while (remaining > 0 && !b.dead) {
       const s = Math.min(BULLET.step * 2, remaining); remaining -= s;
       moveBullet(b, s);
@@ -815,7 +820,7 @@ function update(realDt) {
           sparks(b.x, b.y, ABILITIES.barrier.color, 8);
           continue;
         }
-        killTank(t, b); b.dead = true; break;
+        killTank(t, b, frameStart + dt * (travel - remaining) / travel); b.dead = true; break;
       }
     }
     if (b.age > BULLET.life) b.dead = true;
@@ -832,13 +837,19 @@ function update(realDt) {
   if (state.killMsg && (state.killMsg.life -= realDt) <= 0) state.killMsg = null;
 
   snapshot();
-  // round end
-  if (state.roundOverTimer < 0 && state.tanks.filter(t => t.alive).length <= 1) state.roundOverTimer = ROUND_END_DELAY;
+  // round end: whoever dies FIRST loses, even by a millisecond. Only an exact tie is a draw.
+  if (state.roundWinner === null && state.deaths.length) {
+    const first = state.deaths.reduce((a, b) => b.diedAt < a.diedAt ? b : a);
+    const tied = state.deaths.filter(d => d !== first && d.diedAt === first.diedAt).length > 0;
+    state.roundWinner = tied ? "draw" : state.tanks.find(o => o !== first).id;
+    state.firstDeath = first.id;
+    if (state.roundOverTimer < 0) state.roundOverTimer = ROUND_END_DELAY;
+  }
+  state.deaths = [];
   if (state.roundOverTimer >= 0) {
     state.roundOverTimer -= realDt;
     if (state.roundOverTimer < 0) {
-      const s = state.tanks.filter(t => t.alive);
-      if (s.length === 1) state.scores[s[0].id]++;
+      if (typeof state.roundWinner === "number") state.scores[state.roundWinner]++;
       newRound();
     }
   }
@@ -1052,8 +1063,10 @@ function draw() {
     ctx.restore();
   }
   if (state.roundOverTimer >= 0 && state.slowmo <= 0) {
-    const s = state.tanks.filter(t => t.alive);
-    const msg = s.length === 1 ? `${PLAYERS[s[0].id].name} wins the round!` : "Draw!";
+    const w = state.roundWinner;
+    const both = state.tanks.every(t => !t.alive);
+    const msg = w === "draw" ? "Exact tie. Draw!"
+      : typeof w === "number" ? `${PLAYERS[w].name} wins the round!${both ? ` (${PLAYERS[state.firstDeath].name} died first)` : ""}` : "";
     ctx.fillStyle = "rgba(0,0,0,.55)"; ctx.fillRect(0, H / 2 - 30, W, 60);
     ctx.fillStyle = "#fff"; ctx.font = "bold 28px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
     ctx.fillText(msg, W / 2, H / 2);
