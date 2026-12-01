@@ -569,6 +569,14 @@ function bulletFutures(t, horizon, bullets = state.bullets, maxBounces = Infinit
     const frozenFor = ts && !(b.owner === ts.owner) ? ts.left : 0;
     const c = { x: b.x, y: b.y, vx: b.vx, vy: b.vy }, pts = new Float32Array(steps * 2);
     let bounces = 0, lost = false;
+    if (b.homing) {   // a seeker is coming for us: assume it flies straight at where we are
+      const d = Math.hypot(t.x - c.x, t.y - c.y) || 1, ux = (t.x - c.x) / d, uy = (t.y - c.y) / d;
+      for (let k = 0; k < steps; k++) {
+        const step = Math.min(d, BULLET.speed * 0.05 * (k + 1));
+        pts[2 * k] = c.x + ux * step; pts[2 * k + 1] = c.y + uy * step;
+      }
+      futs.push(pts); continue;
+    }
     for (let k = 0; k < steps; k++) {
       if (!lost && k * 0.05 >= frozenFor && moveBullet(c, BULLET.speed * 0.05) && ++bounces > maxBounces) lost = true;
       pts[2 * k] = lost ? 1e6 : c.x; pts[2 * k + 1] = lost ? 1e6 : c.y;   // past what it can follow, it doesn't know
@@ -751,6 +759,8 @@ function botThink(t, dt) {
         if (best !== inp) ai.dodge = { inp: best, until: state.time + 0.25 };
         inp = { ...best, fire: inp.fire }; danger = bs < SAFE; doomed = bs < 13;
       }
+      // a seeker this close can't be outrun: time for the ultimate
+      if (seenBullets.some(b => b.homing && b.owner !== t.id && Math.hypot(b.x - t.x, b.y - t.y) < 75)) { danger = true; doomed = true; }
     }
   }
 
@@ -1166,9 +1176,11 @@ function draw() {
     ctx.fillText(msg, W / 2, H / 2);
     ctx.textBaseline = "alphabetic";
   }
-  // next box timer
+  // next box timer (hidden in clean view)
+  if (!document.body.classList.contains("clean")) {
   ctx.save(); ctx.font = "12px system-ui, sans-serif"; ctx.fillStyle = "#666"; ctx.textAlign = "left";
   ctx.fillText(`Next ? box: ${Math.ceil(state.boxTimer)}s`, 16, H - 16); ctx.restore();
+  }
 }
 
 let lastHud = "", lastBanner = null;
