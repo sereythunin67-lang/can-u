@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Maze Tanks</title>
 <style>
-  /* Layout: one centred column (arena, scores, buttons, controls) */
+  /* Layout: one centred column (arena, player cards, pad, buttons, ability list) */
   :root { --bg:#e4e5e2; --panel:#fbfbf9; --ink:#1f2321; --muted:#555b57; --line:#a9ada9; --arena:#f4f4f2; --accent:#d62020; }
   @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#181a19; --panel:#262927; --ink:#ecedeb; --muted:#a3a8a4; --line:#4a4e4b; --accent:#ff4a4a; color-scheme: dark } }
   :root[data-theme="dark"] { --bg:#181a19; --panel:#262927; --ink:#ecedeb; --muted:#a3a8a4; --line:#4a4e4b; --accent:#ff4a4a; color-scheme: dark }
@@ -16,22 +16,39 @@
   canvas { background:var(--arena); box-shadow:0 2px 10px rgba(0,0,0,.25); width:100%; max-width:740px; height:auto; border-radius:4px; touch-action:none; }
   #banner { font-size:15px; color:var(--muted); text-align:center; min-height:1.4em; }
   #banner b { color:var(--accent); }
-  #hud { display:flex; gap:24px; align-items:center; font-size:18px; font-weight:600; flex-wrap:wrap; justify-content:center; font-variant-numeric:tabular-nums; }
-  .score { display:flex; align-items:center; gap:8px; }
-  .swatch { width:18px; height:14px; border-radius:3px; display:inline-block; }
+  #hud { display:grid; grid-template-columns:1fr 1fr; gap:10px; width:100%; max-width:740px; }
+  .pcard { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px 12px; display:flex; flex-direction:column; gap:4px; min-width:0; }
+  .prow { display:flex; align-items:center; gap:8px; font-weight:700; font-size:17px; }
+  .prow .pts { margin-left:auto; font-size:22px; font-variant-numeric:tabular-nums; }
+  .ctrl { font-weight:500; font-size:12px; color:var(--muted); }
+  .abl { font-size:14px; display:flex; align-items:center; gap:6px; min-height:1.4em; }
+  .abl em { font-style:normal; color:var(--muted); font-size:12px; }
+  .dot { width:10px; height:10px; border-radius:50%; display:inline-block; flex:none; }
+  .swatch { width:18px; height:14px; border-radius:3px; display:inline-block; flex:none; }
   #controls { display:flex; gap:8px; flex-wrap:wrap; justify-content:center; }
   button { font:inherit; font-size:14px; padding:7px 12px; border:1px solid var(--line); border-radius:6px; background:var(--panel); color:var(--ink); cursor:pointer; }
   button:hover { filter:brightness(0.95); }
   button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
   #help { font-size:13px; color:var(--muted); text-align:center; line-height:1.7; max-width:740px; }
   kbd { background:var(--panel); border:1px solid var(--line); border-radius:4px; padding:0 5px; font-size:12px; color:var(--ink); }
+  #legend { width:100%; max-width:740px; display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:6px 16px; font-size:13px; }
+  #legend h3 { grid-column:1/-1; margin:6px 0 2px; font-size:15px; }
+  #legend div { display:flex; gap:8px; align-items:baseline; min-width:0; }
+  #legend .dot { transform:translateY(1px); }
+  #legend .pct { margin-left:auto; color:var(--muted); font-variant-numeric:tabular-nums; }
+  #legend small { color:var(--muted); display:block; }
   /* on-screen controls for phones / tablets */
   #pad { display:none; width:100%; max-width:740px; justify-content:space-between; align-items:center; gap:16px; user-select:none; -webkit-user-select:none; }
   @media (pointer: coarse) { #pad { display:flex; } }
   .dpad { display:grid; grid-template-columns:repeat(3, 58px); grid-template-rows:repeat(3, 58px); gap:6px; }
+  .acts { display:flex; flex-direction:column; align-items:center; gap:10px; }
   .pbtn { font-size:22px; padding:0; border-radius:12px; touch-action:none; }
   .pbtn.on { background:var(--line); }
-  .fire { width:96px; height:96px; border-radius:50%; font-size:18px; font-weight:700; background:var(--accent); color:#fff; border:none; }
+  .fire { width:92px; height:92px; border-radius:50%; font-size:18px; font-weight:700; background:var(--accent); color:#fff; border:none; }
+  .abil { width:92px; height:44px; border-radius:22px; font-size:14px; font-weight:700; }
+  body.clean #controls, body.clean #help, body.clean #legend, body.clean #banner { display:none; }
+  body.clean #exitClean { display:block; }
+  #exitClean { display:none; position:fixed; right:max(10px, env(safe-area-inset-right, 0px)); bottom:max(10px, env(safe-area-inset-bottom, 0px)); opacity:.5; }
 </style>
 </head>
 <body>
@@ -44,7 +61,10 @@
     <button class="pbtn" data-act="left" aria-label="Turn left">◀</button><span></span><button class="pbtn" data-act="right" aria-label="Turn right">▶</button>
     <span></span><button class="pbtn" data-act="down" aria-label="Reverse">▼</button><span></span>
   </div>
-  <button class="pbtn fire" data-act="fire">FIRE</button>
+  <div class="acts">
+    <button class="pbtn abil" data-act="ability">ABILITY</button>
+    <button class="pbtn fire" data-act="fire">FIRE</button>
+  </div>
 </div>
 <div id="controls">
   <button id="btnP1">Red: Bot</button>
@@ -52,13 +72,17 @@
   <button id="btnAim">Aim lines: On</button>
   <button id="btnRound">New round</button>
   <button id="btnReset">Reset scores</button>
+  <button id="btnClean">Clean view (for recording)</button>
 </div>
+<button id="exitClean">Show controls</button>
 <div id="help">
-  <b>Player 1 (red):</b> <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move &nbsp; <kbd>Q</kbd> or <kbd>Space</kbd> fire &nbsp;&nbsp;
-  <b>Player 2 (grey):</b> <kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> move &nbsp; <kbd>M</kbd> or <kbd>Enter</kbd> fire<br>
-  <kbd>B</kbd> toggle bot for Grey &nbsp; <kbd>T</kbd> toggle aim lines &nbsp; <kbd>N</kbd> new round<br>
-  Bullets bounce off walls and can hit you too. 5 bullets max per tank. Last tank standing wins the round.
+  <b>Red:</b> <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move &nbsp; <kbd>Space</kbd> or <kbd>Q</kbd> fire &nbsp; <kbd>E</kbd> ability &nbsp;&nbsp;
+  <b>Grey:</b> <kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> move &nbsp; <kbd>M</kbd> or <kbd>Enter</kbd> fire &nbsp; <kbd>.</kbd> or <kbd>/</kbd> ability<br>
+  <kbd>B</kbd> bot on/off for Grey &nbsp; <kbd>T</kbd> aim lines &nbsp; <kbd>N</kbd> new round &nbsp; <kbd>C</kbd> clean view<br>
+  A mystery box drops somewhere in the maze every 10 seconds. Drive over it to get a random ability.
+  Bullets bounce off walls and can hit you too. Last tank standing wins the round.
 </div>
+<div id="legend"></div>
 
 <script>
 "use strict";
@@ -70,30 +94,36 @@ const WALL = 4;                         // wall thickness (px)
 const MARGIN = 10;
 const W = COLS * CELL + 2 * MARGIN, H = ROWS * CELL + 2 * MARGIN;
 
-const TANK = {
-  length: 28, width: 22,     // body size
-  radius: 12,                // collision circle vs walls
-  speed: 120,                // forward px/s
-  backSpeed: 85,             // reverse px/s
-  turnSpeed: 3.4,            // rad/s
-  barrel: 18,                // barrel length from centre
-};
+const TANK = { length: 28, width: 22, radius: 12, speed: 120, backSpeed: 85, turnSpeed: 3.4, barrel: 18 };
 const BULLET = {
-  radius: 3,
-  speed: 190,                // px/s
-  life: 9,                   // seconds before it disappears
-  maxPerTank: 5,
-  cooldown: 0.18,            // seconds between shots
-  step: 2,                   // physics sub-step (px) so bullets never tunnel through walls
-  selfSafeTime: 0.12,        // bullets can't hit their owner for this long after firing
+  radius: 3, speed: 190, life: 9, maxPerTank: 5, cooldown: 0.18,
+  step: 2,              // physics sub-step (px) so bullets never tunnel through walls
+  selfSafeTime: 0.12,   // a bullet can't hit its owner right as it leaves the barrel
 };
-const ROUND_END_DELAY = 2.5;
-// Starts as bot vs bot so you can watch. Press a Red key or tap the pad to take over Red.
-const DEFAULT_CONTROLLERS = ["bot", "bot"];
+const ROUND_END_DELAY = 3;
+const BOX_INTERVAL = 10;     // seconds between mystery box drops
+const BOX_MAX = 3;           // most boxes on the map at once
+const DEFAULT_CONTROLLERS = ["bot", "bot"];   // watch mode; press a Red key or tap the pad to take over Red
 const PLAYERS = [
   { name: "Red",  color: "#d62020", dark: "#8a1010" },
   { name: "Grey", color: "#555a60", dark: "#2c2f33" },
 ];
+
+/* Abilities. `chance` is the drop weight (they add up to 100, so it reads as %).
+   Abilities only help the tank that uses them; ability bullets never hurt their owner. */
+const ABILITIES = {
+  flash:     { name: "Flash Step",    chance: 14, dur: 2.5, color: "#e0a800", desc: "Triple speed with afterimages." },
+  barrier:   { name: "Barrier",       chance: 13, dur: 3.5, color: "#2fb86a", desc: "Bullets bounce off your shield." },
+  fan:       { name: "Fan Burst",     chance: 13, dur: 0,   color: "#ff8a00", desc: "Fires 7 bullets in a fan." },
+  homing:    { name: "Seeker Rounds", chance: 12, dur: 8,   color: "#e8412f", desc: "Your next 3 shots chase the enemy." },
+  reflect:   { name: "Reflect",       chance: 11, dur: 0.6, color: "#6d7cff", desc: "Turns nearby bullets around and makes them yours." },
+  phase:     { name: "Phase Walk",    chance: 10, dur: 3,   color: "#2ab0e0", desc: "Drive straight through walls." },
+  vanish:    { name: "Vanish",        chance: 9,  dur: 3.5, color: "#8a9096", desc: "Go invisible. Bots lose track of you." },
+  foresight: { name: "Foresight",     chance: 9,  dur: 5,   color: "#e05fc0", desc: "See where every bullet will go and dodge perfectly." },
+  rewind:    { name: "Rewind",        chance: 6,  dur: 0,   color: "#14b8a6", desc: "Jump back to where you were 2 seconds ago." },
+  timestop:  { name: "Time Stop",     chance: 3,  dur: 3,   color: "#8b6cff", desc: "Freezes everything else for 3 seconds. Your shots hang in the air until time moves again." },
+};
+const ABILITY_KEYS = Object.keys(ABILITIES);
 
 /* =========================================================
    STATE
@@ -103,7 +133,8 @@ canvas.width = W; canvas.height = H;
 const ctx = canvas.getContext("2d");
 
 const state = {
-  maze: null, walls: [], tanks: [], bullets: [], particles: [],
+  maze: null, walls: [], wallGrid: [], tanks: [], bullets: [], particles: [], ghosts: [], fx: [], boxes: [],
+  boxTimer: BOX_INTERVAL, announce: null, killMsg: null, timeStop: null, slowmo: 0, time: 0,
   scores: PLAYERS.map(() => 0), roundOverTimer: -1, showAim: true, round: 0,
 };
 
@@ -111,13 +142,10 @@ const state = {
    MAZE  (random depth-first maze + some extra openings for loops)
    ========================================================= */
 function generateMaze() {
-  // h[r][c]: wall on TOP of cell (r,c), r = 0..ROWS ; v[r][c]: wall on LEFT of cell (r,c), c = 0..COLS
-  const h = [], v = [];
+  const h = [], v = [];   // h[r][c]: wall on top of cell; v[r][c]: wall on left of cell
   for (let r = 0; r <= ROWS; r++) h.push(new Array(COLS).fill(true));
   for (let r = 0; r < ROWS; r++) v.push(new Array(COLS + 1).fill(true));
-
-  const seen = ROWS * COLS, visited = new Set();
-  const key = (c, r) => r * COLS + c;
+  const visited = new Set(), key = (c, r) => r * COLS + c;
   const stack = [[rand(COLS), rand(ROWS)]];
   visited.add(key(...stack[0]));
   while (stack.length) {
@@ -126,23 +154,17 @@ function generateMaze() {
       .filter(([nc, nr]) => nc >= 0 && nr >= 0 && nc < COLS && nr < ROWS && !visited.has(key(nc, nr)));
     if (!nbrs.length) { stack.pop(); continue; }
     const [nc, nr, dir] = nbrs[rand(nbrs.length)];
-    removeWall(h, v, c, r, dir);
-    visited.add(key(nc, nr));
-    stack.push([nc, nr]);
+    if (dir === "up") h[r][c] = false;
+    if (dir === "down") h[r + 1][c] = false;
+    if (dir === "left") v[r][c] = false;
+    if (dir === "right") v[r][c + 1] = false;
+    visited.add(key(nc, nr)); stack.push([nc, nr]);
   }
-  // knock out extra interior walls so there are loops & open areas
-  const extra = Math.floor(seen * 0.3);
-  for (let i = 0; i < extra; i++) {
-    if (Math.random() < 0.5) { const r = 1 + rand(ROWS - 1), c = rand(COLS); h[r][c] = false; }
-    else { const r = rand(ROWS), c = 1 + rand(COLS - 1); v[r][c] = false; }
+  for (let i = 0; i < Math.floor(ROWS * COLS * 0.3); i++) {   // extra openings → loops
+    if (Math.random() < 0.5) h[1 + rand(ROWS - 1)][rand(COLS)] = false;
+    else v[rand(ROWS)][1 + rand(COLS - 1)] = false;
   }
   return { h, v };
-}
-function removeWall(h, v, c, r, dir) {
-  if (dir === "up") h[r][c] = false;
-  if (dir === "down") h[r + 1][c] = false;
-  if (dir === "left") v[r][c] = false;
-  if (dir === "right") v[r][c + 1] = false;
 }
 function canPass(c, r, dir) {
   const { h, v } = state.maze;
@@ -152,17 +174,24 @@ function canPass(c, r, dir) {
   if (dir === "right") return c < COLS - 1 && !v[r][c + 1];
   return false;
 }
-function buildWallRects(maze) {
-  const rects = [], t = WALL;
+function buildWalls() {
+  const rects = [], t = WALL, m = state.maze;
   for (let r = 0; r <= ROWS; r++) for (let c = 0; c < COLS; c++)
-    if (maze.h[r][c]) rects.push({ x: MARGIN + c * CELL - t / 2, y: MARGIN + r * CELL - t / 2, w: CELL + t, h: t });
+    if (m.h[r][c]) rects.push({ x: MARGIN + c * CELL - t / 2, y: MARGIN + r * CELL - t / 2, w: CELL + t, h: t });
   for (let r = 0; r < ROWS; r++) for (let c = 0; c <= COLS; c++)
-    if (maze.v[r][c]) rects.push({ x: MARGIN + c * CELL - t / 2, y: MARGIN + r * CELL - t / 2, w: t, h: CELL + t });
-  return rects;
+    if (m.v[r][c]) rects.push({ x: MARGIN + c * CELL - t / 2, y: MARGIN + r * CELL - t / 2, w: t, h: CELL + t });
+  state.walls = rects;
+  // spatial grid: walls near each cell, so collision checks stay fast
+  const pad = 16;
+  state.wallGrid = [];
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+    const x0 = MARGIN + c * CELL - pad, y0 = MARGIN + r * CELL - pad, x1 = x0 + CELL + 2 * pad, y1 = y0 + CELL + 2 * pad;
+    state.wallGrid[r * COLS + c] = rects.filter(w => w.x < x1 && w.x + w.w > x0 && w.y < y1 && w.y + w.h > y0);
+  }
 }
 
 /* =========================================================
-   GEOMETRY HELPERS
+   GEOMETRY
    ========================================================= */
 function rand(n) { return Math.floor(Math.random() * n); }
 function wrapAngle(a) { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }
@@ -171,434 +200,822 @@ function cellOf(x, y) {
           Math.min(ROWS - 1, Math.max(0, Math.floor((y - MARGIN) / CELL)))];
 }
 function cellCenter(c, r) { return [MARGIN + c * CELL + CELL / 2, MARGIN + r * CELL + CELL / 2]; }
-
-function circleHitsAnyWall(x, y, rad) {
-  for (const w of state.walls)
+function wallsNear(x, y) { const [c, r] = cellOf(x, y); return state.wallGrid[r * COLS + c]; }
+function circleHitsWall(x, y, rad) {
+  for (const w of wallsNear(x, y))
     if (x + rad > w.x && x - rad < w.x + w.w && y + rad > w.y && y - rad < w.y + w.h) return true;
   return false;
 }
-// push a circle out of all walls (used for tanks)
-function resolveCircleWalls(obj, rad) {
+function resolveCircleWalls(o, rad) {
   for (let iter = 0; iter < 4; iter++) {
     let moved = false;
-    for (const w of state.walls) {
-      const cx = Math.max(w.x, Math.min(obj.x, w.x + w.w));
-      const cy = Math.max(w.y, Math.min(obj.y, w.y + w.h));
-      let dx = obj.x - cx, dy = obj.y - cy;
-      const d2 = dx * dx + dy * dy;
+    for (const w of wallsNear(o.x, o.y)) {
+      const cx = Math.max(w.x, Math.min(o.x, w.x + w.w)), cy = Math.max(w.y, Math.min(o.y, w.y + w.h));
+      let dx = o.x - cx, dy = o.y - cy; const d2 = dx * dx + dy * dy;
       if (d2 < rad * rad) {
         let d = Math.sqrt(d2);
-        if (d < 1e-6) { dx = 0; dy = -1; d = 1; }        // centre inside wall: push up
-        const push = rad - d;
-        obj.x += (dx / d) * push; obj.y += (dy / d) * push;
-        moved = true;
+        if (d < 1e-6) { dx = 0; dy = -1; d = 1; }
+        o.x += dx / d * (rad - d); o.y += dy / d * (rad - d); moved = true;
       }
     }
     if (!moved) break;
   }
 }
-// is point (with padding) inside tank's rotated body?
+function clampArena(o) {
+  o.x = Math.max(MARGIN + TANK.radius, Math.min(W - MARGIN - TANK.radius, o.x));
+  o.y = Math.max(MARGIN + TANK.radius, Math.min(H - MARGIN - TANK.radius, o.y));
+}
 function pointInTank(t, x, y, pad) {
-  const dx = x - t.x, dy = y - t.y;
-  const c = Math.cos(-t.angle), s = Math.sin(-t.angle);
+  const dx = x - t.x, dy = y - t.y, c = Math.cos(-t.angle), s = Math.sin(-t.angle);
   const lx = dx * c - dy * s, ly = dx * s + dy * c;
   return Math.abs(lx) <= TANK.length / 2 + pad && Math.abs(ly) <= TANK.width / 2 + pad;
 }
 
 /* =========================================================
-   BULLET PHYSICS — move in small steps, bounce per axis
+   BULLET PHYSICS — small steps, bounce on each axis
    ========================================================= */
 function moveBullet(b, dist) {
   let remaining = dist, bounced = false;
   while (remaining > 0) {
-    const s = Math.min(BULLET.step, remaining);
-    remaining -= s;
-    const nx = b.x + b.vx * s, ny = b.y + b.vy * s;   // vx,vy is a unit direction
-    if (circleHitsAnyWall(nx, b.y, BULLET.radius)) { b.vx = -b.vx; bounced = true; } else b.x = nx;
-    if (circleHitsAnyWall(b.x, ny, BULLET.radius)) { b.vy = -b.vy; bounced = true; } else b.y = ny;
+    const s = Math.min(BULLET.step, remaining); remaining -= s;
+    const nx = b.x + b.vx * s, ny = b.y + b.vy * s;
+    if (circleHitsWall(nx, b.y, BULLET.radius)) { b.vx = -b.vx; bounced = true; } else b.x = nx;
+    if (circleHitsWall(b.x, ny, BULLET.radius)) { b.vy = -b.vy; bounced = true; } else b.y = ny;
   }
   return bounced;
 }
-
-// Predict where a shot goes (used for the aim line and the bot)
+const SELF_SAFE_DIST = BULLET.speed * BULLET.selfSafeTime + 6;
+// aim-line prediction against the real tanks
 function predictPath(x, y, angle, maxDist, shooter) {
-  const b = { x, y, vx: Math.cos(angle), vy: Math.sin(angle) };
-  const pts = [[x, y]];
-  let traveled = 0, hit = null;
-  const selfSafeDist = BULLET.speed * BULLET.selfSafeTime + 6;
-  while (traveled < maxDist) {
+  const b = { x, y, vx: Math.cos(angle), vy: Math.sin(angle) }, pts = [[x, y]];
+  let d = 0, hit = null;
+  while (d < maxDist && !hit) {
     if (moveBullet(b, 4)) pts.push([b.x, b.y]);
-    traveled += 4;
+    d += 4;
     for (const t of state.tanks) {
-      if (!t.alive) continue;
-      if (t === shooter && traveled < selfSafeDist) continue;
+      if (!t.alive || (t === shooter && d < SELF_SAFE_DIST)) continue;
       if (pointInTank(t, b.x, b.y, BULLET.radius)) { hit = t; break; }
     }
-    if (hit) break;
   }
   pts.push([b.x, b.y]);
   return { points: pts, hit };
+}
+// bot prediction: targets move with their current velocity (leading the shot)
+function shotPath(x, y, angle, maxDist, shooter, targets) {
+  const b = { x, y, vx: Math.cos(angle), vy: Math.sin(angle) };
+  let d = 0;
+  while (d < maxDist) {
+    moveBullet(b, 4); d += 4;
+    const tm = Math.min(d / BULLET.speed, 0.9);
+    for (const g of targets) {
+      const px = g.x + g.vx * tm, py = g.y + g.vy * tm;
+      if ((b.x - px) ** 2 + (b.y - py) ** 2 < 15 * 15) return g.id;
+    }
+    if (d > SELF_SAFE_DIST && pointInTank(shooter, b.x, b.y, BULLET.radius + 2)) return "self";
+  }
+  return null;
 }
 
 /* =========================================================
    TANKS
    ========================================================= */
+function blankInput() { return { up: false, down: false, left: false, right: false, fire: false, ability: false }; }
 function makeTank(i, x, y, angle) {
   return {
-    id: i, x, y, angle, alive: true, cooldown: 0, prevFire: false,
-    controller: state.tanks[i] ? state.tanks[i].controller : DEFAULT_CONTROLLERS[i],   // "human" | "bot" | "external"
-    input: { up: false, down: false, left: false, right: false, fire: false },
-    ai: { timer: 0, aim: null, react: null },
+    id: i, x, y, angle, vx: 0, vy: 0, alive: true, cooldown: 0, prevFire: false, prevAbility: false,
+    controller: state.tanks[i] ? state.tanks[i].controller : DEFAULT_CONTROLLERS[i],
+    input: blankInput(), hist: [], homingShots: 0, ghostT: 0, vanishSnap: null,
+    ab: { key: null, active: 0, activeKey: null, gotAt: 0 },
+    ai: { searchT: 0, aim: null, react: null, abilityDelay: 0, boxTarget: null },
   };
 }
-function barrelTip(t) {
-  return [t.x + Math.cos(t.angle) * TANK.barrel, t.y + Math.sin(t.angle) * TANK.barrel];
+function has(t, k) { return t.ab.active > 0 && t.ab.activeKey === k; }
+function frozen(t) { return !!state.timeStop && state.timeStop.owner !== t.id; }
+function barrelTip(t) { return [t.x + Math.cos(t.angle) * TANK.barrel, t.y + Math.sin(t.angle) * TANK.barrel]; }
+function ownBullets(t) { return state.bullets.filter(b => b.owner === t.id && !b.extra).length; }
+
+function spawnBullet(t, angle, opts = {}) {
+  state.bullets.push({
+    x: t.x + Math.cos(angle) * TANK.barrel, y: t.y + Math.sin(angle) * TANK.barrel,
+    vx: Math.cos(angle), vy: Math.sin(angle), owner: t.id, age: 0, born: state.time,
+    safe: !!opts.safe, extra: !!opts.extra, homing: !!opts.homing, cause: opts.cause || null, color: opts.color || null,
+  });
 }
 function fire(t) {
-  if (!t.alive || t.cooldown > 0) return;
-  if (state.bullets.filter(b => b.owner === t.id).length >= BULLET.maxPerTank) return;
-  const [bx, by] = barrelTip(t);
-  state.bullets.push({ x: bx, y: by, vx: Math.cos(t.angle), vy: Math.sin(t.angle), owner: t.id, age: 0 });
+  if (!t.alive || t.cooldown > 0 || frozen(t)) return;
+  const homing = t.homingShots > 0;
+  if (!homing && ownBullets(t) >= BULLET.maxPerTank) return;
+  if (homing) { t.homingShots--; spawnBullet(t, t.angle, { homing: true, safe: true, extra: true, cause: "homing", color: ABILITIES.homing.color }); }
+  else spawnBullet(t, t.angle, { cause: t.ab.active > 0 ? t.ab.activeKey : null });
   t.cooldown = BULLET.cooldown;
-}
-function updateTank(t, dt) {
-  const inp = t.input;
-  const turn = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
-  t.angle = wrapAngle(t.angle + turn * TANK.turnSpeed * dt);
-  let v = 0;
-  if (inp.up) v += TANK.speed;
-  if (inp.down) v -= TANK.backSpeed;
-  t.x += Math.cos(t.angle) * v * dt;
-  t.y += Math.sin(t.angle) * v * dt;
-  resolveCircleWalls(t, TANK.radius);
-
-  t.cooldown = Math.max(0, t.cooldown - dt);
-  if (inp.fire && !t.prevFire) fire(t);   // one shot per press
-  t.prevFire = inp.fire;
 }
 
 /* =========================================================
-   BOT  — finds a (possibly bouncing) shot, otherwise hunts you
+   ABILITIES
    ========================================================= */
-function botThink(t, dt) {
-  const inp = { up: false, down: false, left: false, right: false, fire: false };
-  const enemies = state.tanks.filter(o => o !== t && o.alive);
-  if (!enemies.length) { t.input = inp; return; }
-  const enemy = enemies.reduce((a, b) => Math.hypot(a.x - t.x, a.y - t.y) < Math.hypot(b.x - t.x, b.y - t.y) ? a : b);
-  const [tx, ty] = barrelTip(t);
-
-  // 1) shoot if the current barrel line (with bounces) hits an enemy
-  const now = predictPath(tx, ty, t.angle, 650, t);
-  if (now.hit && now.hit !== t) {
-    t.ai.react = (t.ai.react ?? 0.1 + Math.random() * 0.3) - dt;   // human-like reaction delay
-    if (t.ai.react <= 0) { inp.fire = !t.prevFire; t.ai.react = null; }
-  } else t.ai.react = null;
-
-  // 2) every so often search for a shooting angle
-  t.ai.timer -= dt;
-  if (t.ai.timer <= 0) {
-    t.ai.timer = 0.3;
-    let best = null, bestDiff = Infinity;
-    for (let k = 0; k < 96; k++) {
-      const a = wrapAngle(t.angle + (k / 96) * 2 * Math.PI);
-      const p = predictPath(tx, ty, a, 650, t);
-      if (p.hit && p.hit !== t) {
-        const d = Math.abs(wrapAngle(a - t.angle));
-        if (d < bestDiff) { bestDiff = d; best = a; }
-      }
-    }
-    t.ai.aim = best;
-  }
-
-  if (t.ai.aim !== null) {
-    const d = wrapAngle(t.ai.aim - t.angle);
-    if (d > 0.03) inp.right = true; else if (d < -0.03) inp.left = true;
-  } else {
-    // 3) drive toward the enemy through the maze (BFS on the grid)
-    const next = nextCellToward(cellOf(t.x, t.y), cellOf(enemy.x, enemy.y));
-    if (next) {
-      const [gx, gy] = cellCenter(...next);
-      const d = wrapAngle(Math.atan2(gy - t.y, gx - t.x) - t.angle);
-      if (d > 0.08) inp.right = true; else if (d < -0.08) inp.left = true;
-      if (Math.abs(d) < 0.6) inp.up = true;
-    }
-  }
-
-  // 4) dodge: back off from bullets that are close and coming at us
-  for (const b of state.bullets) {
-    const dx = t.x - b.x, dy = t.y - b.y, dist = Math.hypot(dx, dy);
-    if (dist < 70 && (b.vx * dx + b.vy * dy) / dist > 0.7 && !(b.owner === t.id && b.age < 0.3)) {
-      inp.up = false; inp.down = true; break;
-    }
-  }
-  t.input = inp;
+function rollAbility() {
+  let r = Math.random() * ABILITY_KEYS.reduce((s, k) => s + ABILITIES[k].chance, 0);
+  for (const k of ABILITY_KEYS) { r -= ABILITIES[k].chance; if (r <= 0) return k; }
+  return ABILITY_KEYS[0];
 }
-function nextCellToward(from, to) {
+function useAbility(t) {
+  const ab = t.ab;
+  if (!t.alive || !ab.key || ab.active > 0 || state.timeStop) return false;
+  const k = ab.key, A = ABILITIES[k];
+  ab.key = null; ab.activeKey = k; ab.active = A.dur || 0.01;
+  announce(`${PLAYERS[t.id].name}: ${A.name}!`, A.color, k === "timestop" ? 2 : 1.3);
+  ring(t.x, t.y, 8, 110, 0.5, A.color);
+  if (k === "timestop") state.timeStop = { owner: t.id, left: A.dur, total: A.dur };
+  if (k === "fan") for (let i = -3; i <= 3; i++) spawnBullet(t, t.angle + i * 0.17, { safe: true, extra: true, cause: "fan", color: A.color });
+  if (k === "homing") t.homingShots = 3;
+  if (k === "vanish") t.vanishSnap = { x: t.x, y: t.y, angle: t.angle };
+  if (k === "rewind") {
+    const target = state.time - 2; let h = t.hist[0];
+    for (const e of t.hist) { if (e.time <= target) h = e; else break; }
+    if (h) {
+      for (const e of t.hist) if (e.time >= h.time) state.ghosts.push({ x: e.x, y: e.y, a: e.a, id: t.id, life: 0.6, max: 0.6, tint: A.color });
+      state.fx.push({ type: "line", x1: t.x, y1: t.y, x2: h.x, y2: h.y, life: 0.7, max: 0.7, color: A.color });
+      t.x = h.x; t.y = h.y; t.angle = h.a; t.hist = [];
+      ring(t.x, t.y, 60, 6, 0.4, A.color);
+    }
+  }
+  return true;
+}
+function updateAbility(t, dt) {
+  const ab = t.ab;
+  if (ab.active > 0) {
+    if (ab.activeKey === "reflect") doReflect(t);
+    ab.active -= dt;
+    if (ab.active <= 0) {
+      ab.active = 0;
+      if (ab.activeKey === "phase") { resolveCircleWalls(t, TANK.radius); clampArena(t); }
+      if (ab.activeKey === "homing") t.homingShots = 0;
+      ab.activeKey = null;
+    }
+  }
+}
+function doReflect(t) {
+  for (const b of state.bullets) {
+    if (b.owner === t.id && b.safe) continue;
+    const dx = b.x - t.x, dy = b.y - t.y, d = Math.hypot(dx, dy);
+    if (d < 120 && d > 0) {
+      b.vx = dx / d; b.vy = dy / d; b.owner = t.id; b.safe = true; b.homing = false; b.cause = "reflect";
+      b.color = ABILITIES.reflect.color; sparks(b.x, b.y, ABILITIES.reflect.color, 6);
+    }
+  }
+}
+function steerHoming(b, dt) {
+  let best = null, bd = Infinity;
+  for (const t of state.tanks) {
+    if (!t.alive || t.id === b.owner || has(t, "vanish")) continue;
+    const d = Math.hypot(t.x - b.x, t.y - b.y); if (d < bd) { bd = d; best = t; }
+  }
+  if (!best) return;
+  const cur = Math.atan2(b.vy, b.vx), want = Math.atan2(best.y - b.y, best.x - b.x);
+  const turn = Math.max(-2.6 * dt, Math.min(2.6 * dt, wrapAngle(want - cur)));
+  b.vx = Math.cos(cur + turn); b.vy = Math.sin(cur + turn);
+}
+
+/* =========================================================
+   MYSTERY BOXES
+   ========================================================= */
+function spawnBox() {
+  if (state.boxes.length >= BOX_MAX) return;
+  for (let tries = 0; tries < 50; tries++) {
+    const [x, y] = cellCenter(rand(COLS), rand(ROWS));
+    if (state.tanks.some(t => t.alive && Math.hypot(t.x - x, t.y - y) < 90)) continue;
+    if (state.boxes.some(b => b.x === x && b.y === y)) continue;
+    state.boxes.push({ x, y, born: state.time });
+    ring(x, y, 4, 40, 0.5, "#ffcc00");
+    return;
+  }
+}
+function checkBoxPickup(t) {
+  if (t.ab.key) return;   // already holding an ability: drive over it, the box stays
+  for (let i = 0; i < state.boxes.length; i++) {
+    const b = state.boxes[i];
+    if (Math.hypot(t.x - b.x, t.y - b.y) < 20) {
+      state.boxes.splice(i, 1);
+      const k = rollAbility(); t.ab.key = k; t.ab.gotAt = state.time;
+      const A = ABILITIES[k];
+      announce(`${PLAYERS[t.id].name} got ${A.name}${A.chance <= 6 ? " (rare!)" : ""}`, A.color, 1.1, true);
+      sparks(b.x, b.y, A.color, 18);
+      return;
+    }
+  }
+}
+
+/* =========================================================
+   EFFECTS
+   ========================================================= */
+function ring(x, y, r0, r1, life, color) { state.fx.push({ type: "ring", x, y, r0, r1, life, max: life, color }); }
+function sparks(x, y, color, n) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, s = 40 + Math.random() * 120;
+    state.particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.4, max: 0.4, size: 2, color });
+  }
+}
+function explode(x, y, color) {
+  for (let i = 0; i < 50; i++) {
+    const a = Math.random() * Math.PI * 2, s = 40 + Math.random() * 180;
+    state.particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.6 + Math.random() * 0.8,
+                           max: 1.4, size: 2 + Math.random() * 4, color: Math.random() < 0.5 ? color : "#ff9a2e" });
+  }
+  state.particles.push({ x, y, vx: 0, vy: 0, life: 0.4, max: 0.4, size: 46, color: "#fff2a8", flash: true });
+}
+function announce(text, color, life = 1.3, small = false) { state.announce = { text, color, life, max: life, small }; }
+
+/* =========================================================
+   BOT BRAIN
+   - leads its shots (aims where you are going, including bank shots)
+   - looks ahead at every bullet and picks the move that keeps it alive
+   - races for mystery boxes when it has no ability
+   - uses each ability at the moment it helps most
+   ========================================================= */
+const SAFE = 22;
+const CANDIDATES = [{ up: true }, { down: true }, { up: true, left: true }, { up: true, right: true },
+                    { down: true, left: true }, { down: true, right: true }, { left: true }, { right: true }, {}];
+
+function believed(o) {
+  if (has(o, "vanish") && o.vanishSnap) return { id: o.id, x: o.vanishSnap.x, y: o.vanishSnap.y, vx: 0, vy: 0 };
+  return { id: o.id, x: o.x, y: o.y, vx: frozen(o) ? 0 : o.vx, vy: frozen(o) ? 0 : o.vy };
+}
+function findShot(t, targets) {
+  const [tx, ty] = barrelTip(t);
+  let best = null, bestDiff = Infinity;
+  for (let k = 0; k < 72; k++) {
+    const a = wrapAngle(t.angle + (k / 72) * 2 * Math.PI);
+    const d = Math.abs(wrapAngle(a - t.angle));
+    if (d >= bestDiff) continue;
+    const hit = shotPath(t.x + Math.cos(a) * TANK.barrel, t.y + Math.sin(a) * TANK.barrel, a, 650, t, targets);
+    if (hit !== null && hit !== "self") { bestDiff = d; best = a; }
+  }
+  return best;
+}
+function bulletFutures(t, horizon) {
+  const steps = Math.round(horizon / 0.05), futs = [];
+  const ts = state.timeStop;
+  for (const b of state.bullets) {
+    if (b.owner === t.id && (b.safe || b.age < BULLET.selfSafeTime + 0.1)) continue;
+    if (Math.hypot(b.x - t.x, b.y - t.y) > BULLET.speed * horizon + 60) continue;
+    const frozenFor = ts && !(b.owner === ts.owner) ? ts.left : 0;
+    const c = { x: b.x, y: b.y, vx: b.vx, vy: b.vy }, pts = new Float32Array(steps * 2);
+    for (let k = 0; k < steps; k++) {
+      if (k * 0.05 >= frozenFor) moveBullet(c, BULLET.speed * 0.05);
+      pts[2 * k] = c.x; pts[2 * k + 1] = c.y;
+    }
+    futs.push(pts);
+  }
+  return { futs, steps };
+}
+function simulateSafety(t, inp, F) {
+  const s = { x: t.x, y: t.y }; let a = t.angle, min = Infinity;
+  const fast = has(t, "flash") ? 2.6 : 1, phase = has(t, "phase");
+  const turn = ((inp.right ? 1 : 0) - (inp.left ? 1 : 0)) * TANK.turnSpeed * (fast > 1 ? 1.5 : 1);
+  const v = ((inp.up ? TANK.speed : 0) - (inp.down ? TANK.backSpeed : 0)) * fast;
+  for (let k = 0; k < F.steps; k++) {
+    a += turn * 0.05; s.x += Math.cos(a) * v * 0.05; s.y += Math.sin(a) * v * 0.05;
+    if (!phase) resolveCircleWalls(s, TANK.radius);
+    clampArena(s);
+    for (const p of F.futs) {
+      const d = Math.hypot(p[2 * k] - s.x, p[2 * k + 1] - s.y);
+      if (d < min) min = d;
+    }
+    if (min < 8) break;
+  }
+  return min;
+}
+function routeTo(from, to) {
   const key = (c, r) => r * COLS + c;
-  if (from[0] === to[0] && from[1] === to[1]) return to;
-  const prev = new Map([[key(...from), null]]);
-  const q = [from];
+  if (from[0] === to[0] && from[1] === to[1]) return { next: to, len: 0 };
+  const prev = new Map([[key(...from), null]]), q = [from];
   const dirs = [["up", 0, -1], ["down", 0, 1], ["left", -1, 0], ["right", 1, 0]];
   while (q.length) {
     const [c, r] = q.shift();
     if (c === to[0] && r === to[1]) break;
     for (const [d, dc, dr] of dirs) {
       if (!canPass(c, r, d)) continue;
-      const k = key(c + dc, r + dr);
-      if (prev.has(k)) continue;
+      const k = key(c + dc, r + dr); if (prev.has(k)) continue;
       prev.set(k, [c, r]); q.push([c + dc, r + dr]);
     }
   }
-  let cur = to;
-  if (!prev.has(key(...cur))) return null;
+  if (!prev.has(key(...to))) return null;
+  let cur = to, len = 1;
   while (true) {
     const p = prev.get(key(...cur));
-    if (!p || (p[0] === from[0] && p[1] === from[1])) return cur;
-    cur = p;
+    if (!p || (p[0] === from[0] && p[1] === from[1])) return { next: cur, len };
+    cur = p; len++;
   }
+}
+function steerTo(t, inp, gx, gy, tight) {
+  const d = wrapAngle(Math.atan2(gy - t.y, gx - t.x) - t.angle);
+  if (d > 0.08) inp.right = true; else if (d < -0.08) inp.left = true;
+  if (Math.abs(d) < (tight ? 0.5 : 0.7)) inp.up = true;
+}
+
+function botThink(t, dt) {
+  const ai = t.ai; let inp = blankInput();
+  const foes = state.tanks.filter(o => o !== t && o.alive);
+  if (!foes.length) { t.input = inp; return; }
+  const foe = foes.reduce((a, b) => Math.hypot(a.x - t.x, a.y - t.y) < Math.hypot(b.x - t.x, b.y - t.y) ? a : b);
+  const tg = believed(foe), dist = Math.hypot(tg.x - t.x, tg.y - t.y);
+  const [tx, ty] = barrelTip(t);
+  const myStop = state.timeStop && state.timeStop.owner === t.id;
+
+  // ---- attack: look for a (bank) shot that leads the target
+  ai.searchT -= dt;
+  if (ai.searchT <= 0) { ai.searchT = myStop ? 0.05 : 0.18 + Math.random() * 0.1; ai.aim = findShot(t, [tg]); }
+  const canShoot = shotPath(tx, ty, t.angle, 650, t, [tg]) === tg.id;
+  // fire discipline: keep a couple of bullets in reserve unless the target is close or frozen in time
+  const reserve = myStop || frozen(foe) || dist < 200 ? BULLET.maxPerTank : 3;
+  const ammo = t.homingShots > 0 || ownBullets(t) < reserve;
+  // don't take a shot that would bounce back into ourselves if it misses
+  const safeShot = canShoot && (dist < 160 || t.homingShots > 0 || shotPath(tx, ty, t.angle, 900, t, []) !== "self");
+  if (canShoot && safeShot && ammo && t.cooldown <= 0) {
+    ai.react = (ai.react ?? (myStop ? 0 : 0.05 + Math.random() * 0.15)) - dt;
+    if (ai.react <= 0) { inp.fire = !t.prevFire; ai.react = null; }
+  } else ai.react = null;
+
+  // ---- movement: aim, or go get a box, or hunt
+  let pathLen = 0;
+  const myCell = cellOf(t.x, t.y);
+  const box = !t.ab.key && t.ab.active <= 0 && state.boxes.length
+    ? state.boxes.reduce((a, b) => Math.hypot(a.x - t.x, a.y - t.y) < Math.hypot(b.x - t.x, b.y - t.y) ? a : b) : null;
+  if (box && !canShoot) {
+    // no ability yet: race for the nearest mystery box (still shoots if a shot lines up)
+    if (has(t, "phase")) steerTo(t, inp, box.x, box.y, true);
+    else {
+      const r = routeTo(myCell, cellOf(box.x, box.y));
+      if (r) { pathLen = r.len; const [gx, gy] = r.len <= 1 ? [box.x, box.y] : cellCenter(...r.next); steerTo(t, inp, gx, gy, false); }
+    }
+  } else if (ai.aim !== null && ammo && !(box && ownBullets(t) >= 2)) {
+    const d = wrapAngle(ai.aim - t.angle);
+    if (d > 0.025) inp.right = true; else if (d < -0.025) inp.left = true;
+  } else if (has(t, "phase")) {
+    steerTo(t, inp, tg.x, tg.y, true);
+  } else {
+    const r = routeTo(myCell, cellOf(tg.x, tg.y));
+    if (r) { pathLen = r.len; const [gx, gy] = r.len <= 1 ? [tg.x, tg.y] : cellCenter(...r.next); steerTo(t, inp, gx, gy, false); }
+  }
+  // "will to live": if the enemy is lined up on us and we have no shot, keep moving to break the line
+  if (ai.aim === null && !frozen(foe)) {
+    const [fx, fy] = barrelTip(foe);
+    if (shotPath(fx, fy, foe.angle, 500, foe, [{ id: t.id, x: t.x, y: t.y, vx: 0, vy: 0 }]) === t.id) inp.up = true;
+  }
+
+  // ---- survival: look ahead at every bullet and pick the safest move
+  let threat = Infinity, danger = false;
+  if (!has(t, "barrier")) {
+    const F = bulletFutures(t, has(t, "foresight") ? 1.4 : 0.85);
+    if (F.futs.length) {
+      threat = simulateSafety(t, inp, F);
+      if (threat < SAFE) {
+        let best = inp, bs = threat;
+        for (const c of CANDIDATES) {
+          const ci = { ...blankInput(), ...c, fire: inp.fire };
+          const s = simulateSafety(t, ci, F);
+          if (s > bs + 1) { bs = s; best = ci; }
+        }
+        inp = best; danger = bs < SAFE;
+      }
+    }
+  }
+
+  // ---- abilities: use them when they matter
+  ai.abilityDelay -= dt;
+  const k = t.ab.key;
+  if (k && !state.timeStop && ai.abilityDelay <= 0) {
+    let use = false;
+    if (k === "timestop")  use = (ai.aim !== null && dist < 480) || danger;
+    if (k === "flash")     use = danger || (ai.aim === null && pathLen >= 4);
+    if (k === "phase")     use = danger || (ai.aim === null && pathLen >= 3);
+    if (k === "barrier")   use = danger || threat < SAFE + 8;
+    if (k === "foresight") use = threat < 70 || state.bullets.length >= 4;
+    if (k === "fan")       use = canShoot || (ai.aim !== null && dist < 220);
+    if (k === "homing")    use = dist < 420 || ai.aim !== null;
+    if (k === "rewind")    use = danger;
+    if (k === "reflect")   use = threat < 36;
+    if (k === "vanish")    use = danger || dist < 320;
+    // holding too long: bots get impatient and use it anyway
+    const held = state.time - t.ab.gotAt;
+    if (held > 7 && ["flash", "phase", "vanish", "foresight", "homing", "barrier"].includes(k)) use = true;
+    if (held > 7 && ["timestop", "fan"].includes(k) && ai.aim !== null) use = true;
+    if (held > 7 && ["rewind", "reflect"].includes(k) && threat < 60) use = true;
+    if (use) { inp.ability = true; ai.abilityDelay = 0.4; }
+  }
+  t.input = inp;
 }
 
 /* =========================================================
    ROUNDS
    ========================================================= */
 function newRound() {
-  state.maze = generateMaze();
-  state.walls = buildWallRects(state.maze);
-  state.bullets = []; state.particles = []; state.roundOverTimer = -1; state.round++;
-  // pick spawn cells far apart
-  const cells = [];
-  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) cells.push([c, r]);
+  state.maze = generateMaze(); buildWalls();
+  state.bullets = []; state.particles = []; state.ghosts = []; state.fx = []; state.boxes = [];
+  state.boxTimer = BOX_INTERVAL; state.timeStop = null; state.slowmo = 0; state.killMsg = null;
+  state.roundOverTimer = -1; state.round++;
+  const cells = []; for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) cells.push([c, r]);
   const chosen = [];
   for (let i = 0; i < PLAYERS.length; i++) {
     let pick = null;
-    for (let tries = 0; tries < 200; tries++) {
+    for (let tries = 0; tries < 200 && !pick; tries++) {
       const cand = cells[rand(cells.length)];
-      if (chosen.every(p => Math.abs(p[0] - cand[0]) + Math.abs(p[1] - cand[1]) >= 4)) { pick = cand; break; }
+      if (chosen.every(p => Math.abs(p[0] - cand[0]) + Math.abs(p[1] - cand[1]) >= 5)) pick = cand;
     }
     chosen.push(pick || cells[rand(cells.length)]);
   }
-  state.tanks = chosen.map(([c, r], i) => {
-    const [x, y] = cellCenter(c, r);
-    return makeTank(i, x, y, (rand(4) * Math.PI) / 2);
-  });
+  state.tanks = chosen.map(([c, r], i) => { const [x, y] = cellCenter(c, r); return makeTank(i, x, y, (rand(4) * Math.PI) / 2); });
 }
-function explode(x, y, color) {
-  for (let i = 0; i < 40; i++) {
-    const a = Math.random() * Math.PI * 2, s = 40 + Math.random() * 160;
-    state.particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.6 + Math.random() * 0.6,
-                           max: 1.2, size: 2 + Math.random() * 4, color: Math.random() < 0.5 ? color : "#ff9a2e" });
-  }
-  state.particles.push({ x, y, vx: 0, vy: 0, life: 0.35, max: 0.35, size: 40, color: "#fff2a8", flash: true });
+function killTank(t, b) {
+  t.alive = false;
+  explode(t.x, t.y, PLAYERS[t.id].color);
+  if (state.timeStop && state.timeStop.owner === t.id) state.timeStop = null;
+  const killer = PLAYERS[b.owner].name, victim = PLAYERS[t.id].name;
+  const how = b.cause ? ABILITIES[b.cause].name : null;
+  state.killMsg = {
+    text: b.owner === t.id ? `${victim} got hit by its own bullet` : `${killer} took out ${victim}${how ? " with " + how : ""}`,
+    color: how ? ABILITIES[b.cause].color : PLAYERS[b.owner].color, life: 3,
+  };
+  state.slowmo = 1.2;   // slow-motion moment for clips
 }
 
 /* =========================================================
-   MAIN UPDATE
+   UPDATE
    ========================================================= */
-function update(dt) {
-  // controllers
-  for (const t of state.tanks) {
-    if (!t.alive) continue;
-    if (t.controller === "human") {
-      t.input = { ...keyInput[t.id], fire: keyInput[t.id].fire || fireQueued[t.id] };
-      if (fireQueued[t.id] && t.prevFire) t.input.fire = false;   // release first so the queued tap registers next frame
-      else fireQueued[t.id] = false;
+function update(realDt) {
+  // slow motion after a kill
+  let dt = realDt;
+  if (state.slowmo > 0) { state.slowmo -= realDt; dt = realDt * 0.3; }
+  state.time += dt;
+
+  if (state.timeStop) {
+    state.timeStop.left -= dt;
+    if (state.timeStop.left <= 0) {
+      const o = state.tanks[state.timeStop.owner];
+      state.timeStop = null;
+      announce("Time moves again", ABILITIES.timestop.color, 1);
+      ring(o.x, o.y, W, 0, 0.5, ABILITIES.timestop.color);
     }
-    else if (t.controller === "bot") botThink(t, dt);
-    // "external": t.input is set through window.TankGame.setInput
   }
-  for (const t of state.tanks) if (t.alive) updateTank(t, dt);
+  // mystery boxes
+  state.boxTimer -= dt;
+  if (state.boxTimer <= 0) { state.boxTimer = BOX_INTERVAL; spawnBox(); }
+
+  for (const t of state.tanks) {
+    if (!t.alive || frozen(t)) continue;
+    if (t.controller === "human") {
+      const k = keyInput[t.id], q = queued[t.id];
+      t.input = { ...k };
+      for (const act of ["fire", "ability"]) {
+        const prev = act === "fire" ? t.prevFire : t.prevAbility;
+        if (q[act]) { if (prev) t.input[act] = false; else { t.input[act] = true; q[act] = false; } }
+      }
+    } else if (t.controller === "bot") botThink(t, dt);
+  }
+  for (const t of state.tanks) if (t.alive && !frozen(t)) { updateTank(t, dt); updateAbility(t, dt); checkBoxPickup(t); }
 
   // tank vs tank
   const alive = state.tanks.filter(t => t.alive);
   for (let i = 0; i < alive.length; i++) for (let j = i + 1; j < alive.length; j++) {
-    const a = alive[i], b = alive[j], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
-    const min = TANK.radius * 2;
-    if (d < min) { const p = (min - d) / 2; a.x -= dx / d * p; a.y -= dy / d * p; b.x += dx / d * p; b.y += dy / d * p;
-      resolveCircleWalls(a, TANK.radius); resolveCircleWalls(b, TANK.radius); }
+    const a = alive[i], b = alive[j], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1, min = TANK.radius * 2;
+    if (d < min) {
+      const p = (min - d) / 2;
+      if (!frozen(a)) { a.x -= dx / d * p; a.y -= dy / d * p; }
+      if (!frozen(b)) { b.x += dx / d * p; b.y += dy / d * p; }
+    }
   }
 
   // bullets
+  const ts = state.timeStop;
   for (const b of state.bullets) {
+    if (ts && !(b.owner === ts.owner && state.time - b.born < 0.15)) continue;   // frozen in time
     b.age += dt;
-    // sub-step the movement so hits are checked along the whole path
+    if (b.homing) steerHoming(b, dt);
     let remaining = BULLET.speed * dt;
     while (remaining > 0 && !b.dead) {
       const s = Math.min(BULLET.step * 2, remaining); remaining -= s;
       moveBullet(b, s);
       for (const t of state.tanks) {
         if (!t.alive) continue;
-        if (t.id === b.owner && b.age < BULLET.selfSafeTime) continue;
-        if (pointInTank(t, b.x, b.y, BULLET.radius)) {
-          t.alive = false; b.dead = true;
-          explode(t.x, t.y, PLAYERS[t.id].color);
-          break;
+        if (t.id === b.owner && (b.safe || b.age < BULLET.selfSafeTime)) continue;
+        if (!pointInTank(t, b.x, b.y, BULLET.radius)) continue;
+        if (has(t, "barrier")) {   // shield: bullet bounces away and now belongs to the shield owner
+          const dx = b.x - t.x, dy = b.y - t.y, d = Math.hypot(dx, dy) || 1;
+          b.vx = dx / d; b.vy = dy / d; b.owner = t.id; b.safe = true; b.homing = false; b.cause = "barrier";
+          b.color = ABILITIES.barrier.color;
+          for (let n = 0; n < 15 && pointInTank(t, b.x, b.y, BULLET.radius + 2); n++) { b.x += b.vx * 2; b.y += b.vy * 2; }
+          sparks(b.x, b.y, ABILITIES.barrier.color, 8);
+          continue;
         }
+        killTank(t, b); b.dead = true; break;
       }
     }
     if (b.age > BULLET.life) b.dead = true;
   }
   state.bullets = state.bullets.filter(b => !b.dead);
 
-  // particles
   for (const p of state.particles) { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.92; p.vy *= 0.92; p.life -= dt; }
   state.particles = state.particles.filter(p => p.life > 0);
+  for (const g of state.ghosts) g.life -= dt;
+  state.ghosts = state.ghosts.filter(g => g.life > 0);
+  for (const f of state.fx) f.life -= dt;
+  state.fx = state.fx.filter(f => f.life > 0);
+  if (state.announce && (state.announce.life -= realDt) <= 0) state.announce = null;
+  if (state.killMsg && (state.killMsg.life -= realDt) <= 0) state.killMsg = null;
 
   // round end
-  const stillAlive = state.tanks.filter(t => t.alive);
-  if (state.roundOverTimer < 0 && stillAlive.length <= 1) state.roundOverTimer = ROUND_END_DELAY;
+  if (state.roundOverTimer < 0 && state.tanks.filter(t => t.alive).length <= 1) state.roundOverTimer = ROUND_END_DELAY;
   if (state.roundOverTimer >= 0) {
-    state.roundOverTimer -= dt;
+    state.roundOverTimer -= realDt;
     if (state.roundOverTimer < 0) {
-      const survivors = state.tanks.filter(t => t.alive);
-      if (survivors.length === 1) state.scores[survivors[0].id]++;
+      const s = state.tanks.filter(t => t.alive);
+      if (s.length === 1) state.scores[s[0].id]++;
       newRound();
     }
   }
+}
+function updateTank(t, dt) {
+  const inp = t.input, fast = has(t, "flash") ? 2.6 : 1;
+  const px = t.x, py = t.y;
+  const turn = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
+  t.angle = wrapAngle(t.angle + turn * TANK.turnSpeed * (fast > 1 ? 1.5 : 1) * dt);
+  const v = ((inp.up ? TANK.speed : 0) - (inp.down ? TANK.backSpeed : 0)) * fast;
+  t.x += Math.cos(t.angle) * v * dt; t.y += Math.sin(t.angle) * v * dt;
+  if (!has(t, "phase")) resolveCircleWalls(t, TANK.radius);
+  clampArena(t);
+  t.vx = (t.x - px) / Math.max(dt, 1e-4); t.vy = (t.y - py) / Math.max(dt, 1e-4);
+
+  t.cooldown = Math.max(0, t.cooldown - dt);
+  if (inp.fire && !t.prevFire) fire(t);
+  t.prevFire = inp.fire;
+  if (inp.ability && !t.prevAbility) useAbility(t);
+  t.prevAbility = inp.ability;
+
+  if (has(t, "flash")) {
+    t.ghostT -= dt;
+    if (t.ghostT <= 0) { t.ghostT = 0.03; state.ghosts.push({ x: t.x, y: t.y, a: t.angle, id: t.id, life: 0.3, max: 0.3, tint: ABILITIES.flash.color }); }
+  }
+  t.hist.push({ time: state.time, x: t.x, y: t.y, a: t.angle });
+  while (t.hist.length && t.hist[0].time < state.time - 3) t.hist.shift();
 }
 
 /* =========================================================
    DRAWING
    ========================================================= */
-function drawTank(t) {
-  const P = PLAYERS[t.id];
+function drawTankBody(t, alpha = 1, tint = null) {
+  const P = PLAYERS[t.id], L = TANK.length, Wd = TANK.width;
   ctx.save();
-  ctx.translate(t.x, t.y); ctx.rotate(t.angle);
-  const L = TANK.length, Wd = TANK.width;
-  // treads
-  ctx.fillStyle = P.dark;
-  ctx.fillRect(-L / 2, -Wd / 2, L, 5);
-  ctx.fillRect(-L / 2, Wd / 2 - 5, L, 5);
-  // body
-  ctx.fillStyle = P.color;
-  ctx.fillRect(-L / 2 + 2, -Wd / 2 + 3, L - 4, Wd - 6);
-  // barrel
-  ctx.fillStyle = P.dark;
-  ctx.fillRect(0, -2.5, TANK.barrel + 2, 5);
-  // turret
-  ctx.beginPath(); ctx.arc(0, 0, 7, 0, Math.PI * 2);
-  ctx.fillStyle = P.dark; ctx.fill();
-  ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2);
-  ctx.fillStyle = P.color; ctx.fill();
+  ctx.globalAlpha = alpha;
+  ctx.translate(t.x, t.y); ctx.rotate(t.a ?? t.angle);
+  ctx.fillStyle = tint || P.dark;
+  ctx.fillRect(-L / 2, -Wd / 2, L, 5); ctx.fillRect(-L / 2, Wd / 2 - 5, L, 5);
+  ctx.fillStyle = tint || P.color; ctx.fillRect(-L / 2 + 2, -Wd / 2 + 3, L - 4, Wd - 6);
+  ctx.fillStyle = tint || P.dark; ctx.fillRect(0, -2.5, TANK.barrel + 2, 5);
+  ctx.beginPath(); ctx.arc(0, 0, 7, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = tint || P.color; ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
 }
+function drawTank(t) {
+  const ab = t.ab, k = ab.active > 0 ? ab.activeKey : null, A = k ? ABILITIES[k] : null;
+  let alpha = 1;
+  if (k === "phase") alpha = 0.45;
+  if (k === "vanish") alpha = 0.07 + 0.05 * Math.sin(state.time * 20);
+  if (A && k !== "vanish") {   // glow
+    ctx.save(); ctx.shadowColor = A.color; ctx.shadowBlur = 18;
+    ctx.fillStyle = A.color; ctx.globalAlpha = 0.25;
+    ctx.beginPath(); ctx.arc(t.x, t.y, 20, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  }
+  drawTankBody(t, alpha);
+  if (k === "barrier") {
+    ctx.save(); ctx.strokeStyle = A.color; ctx.lineWidth = 3; ctx.globalAlpha = 0.8 + 0.2 * Math.sin(state.time * 12);
+    ctx.beginPath(); ctx.arc(t.x, t.y, 22, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+  }
+  if (k === "phase") {
+    ctx.save(); ctx.strokeStyle = A.color; ctx.setLineDash([4, 4]); ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(t.x, t.y, 19, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+  }
+  if (k === "reflect") {
+    const p = 1 - ab.active / ABILITIES.reflect.dur;
+    ctx.save(); ctx.strokeStyle = A.color; ctx.lineWidth = 3; ctx.globalAlpha = 1 - p;
+    ctx.beginPath(); ctx.arc(t.x, t.y, 20 + p * 100, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+  }
+  // label above tank: held ability (or what is running)
+  if (k === "vanish") return;
+  const label = k ? A.name : ab.key ? ABILITIES[ab.key].name : null;
+  if (label) {
+    const col = k ? A.color : ABILITIES[ab.key].color;
+    ctx.save(); ctx.font = "bold 11px system-ui, sans-serif"; ctx.textAlign = "center";
+    const tw = ctx.measureText(label).width + 10;
+    ctx.fillStyle = "rgba(255,255,255,.85)"; ctx.fillRect(t.x - tw / 2, t.y - 36, tw, 15);
+    ctx.fillStyle = col; ctx.fillText(label, t.x, t.y - 25);
+    if (k && A.dur > 0.05) { ctx.fillRect(t.x - tw / 2, t.y - 21, tw * (ab.active / A.dur), 2); }
+    if (t.homingShots > 0) ctx.fillText("●".repeat(t.homingShots), t.x, t.y + 30);
+    ctx.restore();
+  }
+}
+function drawBox(b) {
+  const bob = Math.sin((state.time - b.born) * 4) * 2, s = 18, spin = (state.time - b.born) * 1.2;
+  const hue = (state.time * 120) % 360;
+  ctx.save(); ctx.translate(b.x, b.y + bob); ctx.rotate(Math.sin(spin) * 0.25);
+  ctx.shadowColor = `hsl(${hue},90%,55%)`; ctx.shadowBlur = 14;
+  ctx.fillStyle = `hsl(${hue},85%,55%)`; ctx.fillRect(-s / 2, -s / 2, s, s);
+  ctx.shadowBlur = 0; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.strokeRect(-s / 2 + 2, -s / 2 + 2, s - 4, s - 4);
+  ctx.fillStyle = "#fff"; ctx.font = "bold 14px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText("?", 0, 1);
+  ctx.restore();
+}
+function drawBullet(b) {
+  ctx.fillStyle = b.color || "#111";
+  if (b.homing) { ctx.save(); ctx.shadowColor = b.color; ctx.shadowBlur = 8; }
+  ctx.beginPath(); ctx.arc(b.x, b.y, BULLET.radius + (b.homing ? 1 : 0), 0, Math.PI * 2); ctx.fill();
+  if (b.homing) ctx.restore();
+}
 function draw() {
-  ctx.fillStyle = "#f4f4f4"; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = "#f4f4f2"; ctx.fillRect(0, 0, W, H);
 
-  // aim lines (bounce prediction)
+  // Foresight: show future paths of every bullet
+  for (const t of state.tanks) if (t.alive && has(t, "foresight")) {
+    ctx.save(); ctx.strokeStyle = ABILITIES.foresight.color; ctx.globalAlpha = 0.45; ctx.setLineDash([3, 4]); ctx.lineWidth = 1.5;
+    for (const b of state.bullets) {
+      const c = { x: b.x, y: b.y, vx: b.vx, vy: b.vy };
+      ctx.beginPath(); ctx.moveTo(c.x, c.y);
+      for (let k = 0; k < 30; k++) { moveBullet(c, 10); ctx.lineTo(c.x, c.y); }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  // aim lines for human players
   if (state.showAim) for (const t of state.tanks) {
-    if (!t.alive || t.controller === "bot") continue;
-    const [x, y] = barrelTip(t);
-    const p = predictPath(x, y, t.angle, 260, t);
-    ctx.save();
-    ctx.strokeStyle = PLAYERS[t.id].color; ctx.globalAlpha = 0.35; ctx.lineWidth = 1.5; ctx.setLineDash([5, 5]);
+    if (!t.alive || t.controller !== "human") continue;
+    const [x, y] = barrelTip(t), p = predictPath(x, y, t.angle, 260, t);
+    ctx.save(); ctx.strokeStyle = PLAYERS[t.id].color; ctx.globalAlpha = 0.35; ctx.lineWidth = 1.5; ctx.setLineDash([5, 5]);
     ctx.beginPath(); ctx.moveTo(...p.points[0]); for (const pt of p.points.slice(1)) ctx.lineTo(...pt); ctx.stroke();
     ctx.restore();
   }
 
-  // walls
   ctx.fillStyle = "#3a3a3a";
   for (const w of state.walls) ctx.fillRect(w.x, w.y, w.w, w.h);
 
+  for (const b of state.boxes) drawBox(b);
+  for (const g of state.ghosts) drawTankBody(g, (g.life / g.max) * 0.5, g.tint);
+  for (const f of state.fx) {
+    const p = 1 - f.life / f.max;
+    ctx.save(); ctx.globalAlpha = f.life / f.max; ctx.strokeStyle = f.color; ctx.lineWidth = 3;
+    if (f.type === "ring") { ctx.beginPath(); ctx.arc(f.x, f.y, Math.max(0, f.r0 + (f.r1 - f.r0) * p), 0, Math.PI * 2); ctx.stroke(); }
+    if (f.type === "line") { ctx.setLineDash([6, 6]); ctx.beginPath(); ctx.moveTo(f.x1, f.y1); ctx.lineTo(f.x2, f.y2); ctx.stroke(); }
+    ctx.restore();
+  }
   for (const t of state.tanks) if (t.alive) drawTank(t);
-
-  // bullets
-  ctx.fillStyle = "#111";
-  for (const b of state.bullets) { ctx.beginPath(); ctx.arc(b.x, b.y, BULLET.radius, 0, Math.PI * 2); ctx.fill(); }
-
-  // particles
+  for (const b of state.bullets) drawBullet(b);
   for (const p of state.particles) {
-    ctx.globalAlpha = Math.max(0, p.life / p.max);
-    ctx.fillStyle = p.color;
+    ctx.globalAlpha = Math.max(0, p.life / p.max); ctx.fillStyle = p.color;
     ctx.beginPath(); ctx.arc(p.x, p.y, p.flash ? p.size * (1.3 - p.life / p.max) : p.size, 0, Math.PI * 2); ctx.fill();
   }
   ctx.globalAlpha = 1;
 
-  // round result banner
-  if (state.roundOverTimer >= 0) {
+  // Time Stop: world turns grey (and briefly inverts), the user stays in colour
+  const ts = state.timeStop;
+  if (ts) {
+    const el = ts.total - ts.left, o = state.tanks[ts.owner];
+    ctx.save();
+    ctx.globalCompositeOperation = "saturation"; ctx.fillStyle = "#808080"; ctx.fillRect(0, 0, W, H);
+    ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = "rgba(70,40,140,0.14)"; ctx.fillRect(0, 0, W, H);
+    if (el < 0.4) { ctx.globalCompositeOperation = "difference"; ctx.globalAlpha = 1 - el / 0.4; ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, H); }
+    ctx.restore();
+    if (el < 0.7) {
+      ctx.save(); ctx.strokeStyle = ABILITIES.timestop.color; ctx.lineWidth = 4; ctx.globalAlpha = 1 - el / 0.7;
+      ctx.beginPath(); ctx.arc(o.x, o.y, (el / 0.7) * W, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+    }
+    if (o.alive) drawTank(o);
+    for (const b of state.bullets) if (b.owner === ts.owner) drawBullet(b);
+    ctx.save(); ctx.fillStyle = ABILITIES.timestop.color; ctx.font = "bold 22px system-ui, sans-serif"; ctx.textAlign = "right";
+    ctx.fillText(ts.left.toFixed(1) + "s", W - 20, 36); ctx.restore();
+  }
+
+  // ability callout
+  const an = state.announce;
+  if (an) {
+    const p = 1 - an.life / an.max, scale = an.small ? 1 : 1 + Math.max(0, 0.4 - p) * 1.2;
+    ctx.save(); ctx.globalAlpha = Math.min(1, an.life / 0.3);
+    ctx.translate(W / 2, an.small ? H - 30 : 70); ctx.scale(scale, scale);
+    ctx.font = `900 ${an.small ? 18 : 34}px system-ui, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.lineWidth = an.small ? 4 : 7; ctx.strokeStyle = "#fff"; ctx.strokeText(an.text, 0, 0);
+    ctx.fillStyle = an.color; ctx.fillText(an.text, 0, 0);
+    ctx.restore();
+  }
+  // kill message
+  if (state.killMsg) {
+    const km = state.killMsg;
+    ctx.save(); ctx.globalAlpha = Math.min(1, km.life / 0.4);
+    ctx.font = "800 20px system-ui, sans-serif"; ctx.textAlign = "center";
+    const tw = ctx.measureText(km.text).width + 24;
+    ctx.fillStyle = "rgba(0,0,0,.7)"; ctx.fillRect(W / 2 - tw / 2, H / 2 + 40, tw, 34);
+    ctx.fillStyle = km.color === PLAYERS[1].color ? "#d9dde0" : km.color; ctx.fillText(km.text, W / 2, H / 2 + 64);
+    ctx.restore();
+  }
+  if (state.roundOverTimer >= 0 && state.slowmo <= 0) {
     const s = state.tanks.filter(t => t.alive);
     const msg = s.length === 1 ? `${PLAYERS[s[0].id].name} wins the round!` : "Draw!";
     ctx.fillStyle = "rgba(0,0,0,.55)"; ctx.fillRect(0, H / 2 - 30, W, 60);
     ctx.fillStyle = "#fff"; ctx.font = "bold 28px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
     ctx.fillText(msg, W / 2, H / 2);
+    ctx.textBaseline = "alphabetic";
   }
+  // next box timer
+  ctx.save(); ctx.font = "12px system-ui, sans-serif"; ctx.fillStyle = "#666"; ctx.textAlign = "left";
+  ctx.fillText(`Next ? box: ${Math.ceil(state.boxTimer)}s`, 16, H - 16); ctx.restore();
 }
+
 let lastHud = "", lastBanner = null;
 function drawHud() {
   const label = t => t.controller === "bot" ? "Bot" : t.controller === "external" ? "Script" : "Human";
   document.getElementById("btnP1").textContent = "Red: " + label(state.tanks[0]);
   document.getElementById("btnP2").textContent = "Grey: " + label(state.tanks[1]);
+  const html = PLAYERS.map((p, i) => {
+    const t = state.tanks[i], ab = t.ab;
+    let abl;
+    if (!t.alive) abl = `<em>Destroyed</em>`;
+    else if (ab.active > 0 && ABILITIES[ab.activeKey].dur > 0.05) abl = `<span class="dot" style="background:${ABILITIES[ab.activeKey].color}"></span>${ABILITIES[ab.activeKey].name} <em>active ${ab.active.toFixed(1)}s</em>`;
+    else if (ab.key) abl = `<span class="dot" style="background:${ABILITIES[ab.key].color}"></span>${ABILITIES[ab.key].name} <em>ready</em>`;
+    else abl = `<em>No ability. Grab a ? box.</em>`;
+    return `<div class="pcard"><div class="prow"><span class="swatch" style="background:${p.color}"></span>${p.name} <span class="ctrl">${label(t)}</span><span class="pts">${state.scores[i]}</span></div><div class="abl">${abl}</div></div>`;
+  }).join("");
+  if (html !== lastHud) { document.getElementById("hud").innerHTML = html; lastHud = html; }
   const touch = matchMedia("(pointer: coarse)").matches;
   const banner = state.tanks.every(t => t.controller === "bot")
     ? `Watching two bots. <b>${touch ? "Tap the controls below" : "Press W A S D or Space"}</b> to take over Red.`
-    : state.tanks[0].controller === "human" ? `You are <b>Red</b>. ${touch ? "Use the pad and FIRE." : "W A S D to drive, Space to fire."}` : "";
+    : state.tanks[0].controller === "human" ? `You are <b>Red</b>. ${touch ? "Use the pad, FIRE and ABILITY." : "W A S D to drive, Space to fire, E for your ability."}` : "";
   if (banner !== lastBanner) { document.getElementById("banner").innerHTML = banner; lastBanner = banner; }
-  const html = PLAYERS.map((p, i) =>
-    `<span class="score"><span class="swatch" style="background:${p.color}"></span>${p.name}${state.tanks[i] && state.tanks[i].controller === "bot" ? " (bot)" : ""}: ${state.scores[i]}</span>`
-  ).join("");
-  if (html !== lastHud) { document.getElementById("hud").innerHTML = html; lastHud = html; }
 }
+document.getElementById("legend").innerHTML = `<h3>Mystery box abilities</h3>` + ABILITY_KEYS.map(k => {
+  const A = ABILITIES[k];
+  return `<div><span class="dot" style="background:${A.color}"></span><span><b>${A.name}</b><small>${A.desc}</small></span><span class="pct">${A.chance}%</span></div>`;
+}).join("");
 
 /* =========================================================
    INPUT
    ========================================================= */
-const keyInput = PLAYERS.map(() => ({ up: false, down: false, left: false, right: false, fire: false }));
+const keyInput = PLAYERS.map(() => blankInput());
+const queued = PLAYERS.map(() => ({ fire: false, ability: false }));   // quick taps are never lost
 const KEYMAP = {
-  KeyW: [0, "up"], KeyS: [0, "down"], KeyA: [0, "left"], KeyD: [0, "right"], KeyQ: [0, "fire"], Space: [0, "fire"],
+  KeyW: [0, "up"], KeyS: [0, "down"], KeyA: [0, "left"], KeyD: [0, "right"], KeyQ: [0, "fire"], Space: [0, "fire"], KeyE: [0, "ability"],
   ArrowUp: [1, "up"], ArrowDown: [1, "down"], ArrowLeft: [1, "left"], ArrowRight: [1, "right"], KeyM: [1, "fire"], Enter: [1, "fire"],
+  Period: [1, "ability"], Slash: [1, "ability"],
 };
-const fireQueued = PLAYERS.map(() => false);   // so very quick taps are never lost
 addEventListener("keydown", e => {
-  if (KEYMAP[e.code]) { const [p, a] = KEYMAP[e.code]; keyInput[p][a] = true; e.preventDefault();
-    if (state.tanks[p].controller === "bot" && p === 0) state.tanks[p].controller = "human";   // take over Red
-    if (a === "fire" && !e.repeat) fireQueued[p] = true; }
+  if (KEYMAP[e.code]) {
+    const [p, a] = KEYMAP[e.code]; keyInput[p][a] = true; e.preventDefault();
+    if (p === 0 && state.tanks[0].controller === "bot") state.tanks[0].controller = "human";
+    if ((a === "fire" || a === "ability") && !e.repeat) queued[p][a] = true;
+  }
   if (e.code === "KeyB") toggleBot(1);
   if (e.code === "KeyT") toggleAim();
   if (e.code === "KeyN") newRound();
+  if (e.code === "KeyC") document.body.classList.toggle("clean");
 });
 addEventListener("keyup", e => { if (KEYMAP[e.code]) { const [p, a] = KEYMAP[e.code]; keyInput[p][a] = false; } });
 addEventListener("blur", () => keyInput.forEach(k => Object.keys(k).forEach(a => k[a] = false)));
 
-function toggleBot(i) {
-  const t = state.tanks[i];
-  t.controller = t.controller === "bot" ? "human" : "bot";
-}
+function toggleBot(i) { const t = state.tanks[i]; t.controller = t.controller === "bot" ? "human" : "bot"; }
 function toggleAim() {
   state.showAim = !state.showAim;
   document.getElementById("btnAim").textContent = "Aim lines: " + (state.showAim ? "On" : "Off");
 }
-document.getElementById("btnP1").onclick = e => { toggleBot(0); e.target.blur(); };
-document.getElementById("btnP2").onclick = e => { toggleBot(1); e.target.blur(); };
-// touch pad drives Red
+const onClick = (id, fn) => document.getElementById(id).onclick = e => { fn(); e.currentTarget.blur(); };
+onClick("btnP1", () => toggleBot(0));
+onClick("btnP2", () => toggleBot(1));
+onClick("btnAim", toggleAim);
+onClick("btnRound", newRound);
+onClick("btnReset", () => { state.scores = state.scores.map(() => 0); newRound(); });
+onClick("btnClean", () => document.body.classList.add("clean"));
+onClick("exitClean", () => document.body.classList.remove("clean"));
 for (const btn of document.querySelectorAll("#pad .pbtn")) {
   const act = btn.dataset.act;
-  const press = e => { e.preventDefault(); btn.setPointerCapture?.(e.pointerId); btn.classList.add("on");
+  btn.addEventListener("pointerdown", e => {
+    e.preventDefault(); btn.setPointerCapture?.(e.pointerId); btn.classList.add("on");
     if (state.tanks[0].controller === "bot") state.tanks[0].controller = "human";
-    keyInput[0][act] = true; if (act === "fire") fireQueued[0] = true; };
-  const release = e => { btn.classList.remove("on"); keyInput[0][act] = false; };
-  btn.addEventListener("pointerdown", press);
+    keyInput[0][act] = true; if (act === "fire" || act === "ability") queued[0][act] = true;
+  });
+  const release = () => { btn.classList.remove("on"); keyInput[0][act] = false; };
   btn.addEventListener("pointerup", release);
   btn.addEventListener("pointercancel", release);
   btn.addEventListener("contextmenu", e => e.preventDefault());
 }
-document.getElementById("btnAim").onclick = e => { toggleAim(); e.target.blur(); };
-document.getElementById("btnRound").onclick = e => { newRound(); e.target.blur(); };
-document.getElementById("btnReset").onclick = e => { state.scores = state.scores.map(() => 0); newRound(); e.target.blur(); };
 
 /* =========================================================
-   AUTOMATION API  — control tanks from code / scripts
-   Example (in the browser console):
-     TankGame.setController(1, "external");
-     TankGame.setInput(1, { up: true, left: true });
-     TankGame.fire(1);
-     TankGame.getState();
+   AUTOMATION API
+     TankGame.setController(1, "external"); TankGame.setInput(1, { up: true, fire: true });
+     TankGame.useAbility(1); TankGame.getState();
    ========================================================= */
 window.TankGame = {
   getState() {
     return {
-      round: state.round, scores: [...state.scores],
+      round: state.round, scores: [...state.scores], time: state.time, timeStop: state.timeStop ? { ...state.timeStop } : null,
       tanks: state.tanks.map(t => ({ id: t.id, x: t.x, y: t.y, angle: t.angle, alive: t.alive, controller: t.controller,
-        bulletsLeft: BULLET.maxPerTank - state.bullets.filter(b => b.owner === t.id).length })),
-      bullets: state.bullets.map(b => ({ x: b.x, y: b.y, vx: b.vx * BULLET.speed, vy: b.vy * BULLET.speed, owner: b.owner, age: b.age })),
+        ability: t.ab.key, activeAbility: t.ab.active > 0 ? t.ab.activeKey : null,
+        bulletsLeft: BULLET.maxPerTank - ownBullets(t) })),
+      bullets: state.bullets.map(b => ({ x: b.x, y: b.y, vx: b.vx * BULLET.speed, vy: b.vy * BULLET.speed, owner: b.owner, age: b.age, homing: b.homing })),
+      boxes: state.boxes.map(b => ({ x: b.x, y: b.y })),
       walls: state.walls.map(w => ({ ...w })),
       maze: { cols: COLS, rows: ROWS, cell: CELL, margin: MARGIN, h: state.maze.h.map(r => [...r]), v: state.maze.v.map(r => [...r]) },
     };
@@ -606,9 +1023,12 @@ window.TankGame = {
   setController(i, mode) { state.tanks[i].controller = mode; },
   setInput(i, inp) { Object.assign(state.tanks[i].input, inp); },
   fire(i) { fire(state.tanks[i]); },
-  predictShot(i) { const t = state.tanks[i]; const [x, y] = barrelTip(t); const p = predictPath(x, y, t.angle, 650, t); return { points: p.points, hits: p.hit ? p.hit.id : null }; },
+  useAbility(i) { return useAbility(state.tanks[i]); },
+  giveAbility(i, key) { if (ABILITIES[key]) { state.tanks[i].ab.key = key; state.tanks[i].ab.gotAt = state.time; } },
+  spawnBox,
+  predictShot(i) { const t = state.tanks[i], [x, y] = barrelTip(t), p = predictPath(x, y, t.angle, 650, t); return { points: p.points, hits: p.hit ? p.hit.id : null }; },
   newRound, resetScores() { state.scores = state.scores.map(() => 0); },
-  config: { TANK, BULLET, CELL, COLS, ROWS },
+  config: { TANK, BULLET, ABILITIES, BOX_INTERVAL, CELL, COLS, ROWS },
 };
 
 /* =========================================================

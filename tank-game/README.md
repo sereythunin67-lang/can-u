@@ -25,6 +25,34 @@ Download `index.html` and double-click it to open it in Chrome, Edge, or Firefox
 
 To change the speeds, the bullet count, or the maze size, edit the `TANK` / `BULLET` / `CELL` values near the top of `index.html`.
 
+## Mystery boxes and abilities
+Every 10 seconds a "?" box drops on a random spot in the maze, with up to 3 on the map at once. Drive over one to get a random ability. Rare abilities have a lower chance. You hold one ability at a time, and you press **E** (Red) or **.** / **/** (Grey) to use it. On a phone, tap **ABILITY**.
+
+| Ability | Chance | What it does |
+|---|---|---|
+| Flash Step | 14% | Triple speed with afterimages |
+| Barrier | 13% | Bullets bounce off your shield |
+| Fan Burst | 13% | Fires 7 bullets in a fan |
+| Seeker Rounds | 12% | Your next 3 shots chase the enemy |
+| Reflect | 11% | Turns nearby bullets around and makes them yours |
+| Phase Walk | 10% | Drive straight through walls |
+| Vanish | 9% | Go invisible; bots lose track of you |
+| Foresight | 9% | See where every bullet will go |
+| Rewind | 6% | Jump back to where you were 2 seconds ago |
+| Time Stop | 3% | Freezes everything else for 3 seconds |
+
+Abilities only help the tank that uses them. Bullets fired by an ability never hurt their owner.
+
+## Recording clips
+- Every kill plays in slow motion and shows who made the kill and with which ability.
+- **Clean view** (or `C`) hides the buttons and text so only the arena and scores show.
+
+## Bot brain
+- Leads its shots: it aims where you're going, including bank shots off walls.
+- Looks ahead at every bullet on the map, including its own, and picks the move that keeps it alive.
+- Keeps a couple of bullets in reserve, and won't take a shot that would bounce back into itself.
+- Races for mystery boxes when it has no ability, and uses each ability when it helps most.
+
 ## Automation (for later)
 Open the browser console (F12) and use `window.TankGame`:
 
@@ -33,6 +61,8 @@ TankGame.getState()                 // tanks, bullets, walls, maze, scores
 TankGame.setController(1, "external") // "human" | "bot" | "external"
 TankGame.setInput(1, { up: true, left: false, right: true, down: false })
 TankGame.fire(1)
+TankGame.giveAbility(1, "timestop") // for testing
+TankGame.useAbility(1)
 TankGame.predictShot(1)             // the bounce path of the current aim, and who it would hit
 TankGame.newRound()
 ```
