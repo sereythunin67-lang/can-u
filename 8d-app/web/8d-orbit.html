@@ -1,0 +1,422 @@
+<title>8D Orbit</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout: one piece of audio gear. Title bar, orbit display beside a control column, waveform along the bottom.
+   Deliberately single-theme (graphite hardware), so every color is set explicitly. */
+:root{
+  --bg:#1e1f21; --well:#131415; --raised:#2d2e32; --raised-hi:#38393e; --line:#3e4044;
+  --fg:#eae7e2; --muted:#928f89; --dim:#5c5a56; --amber:#f0a432; --amber-dark:#281a08;
+  --ui:"Segoe UI", system-ui, -apple-system, "Helvetica Neue", Ubuntu, Arial, sans-serif;
+  --mono:Consolas, ui-monospace, Menlo, "SF Mono", "DejaVu Sans Mono", monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{background:var(--bg);color:var(--fg)}
+body{font-family:var(--ui);font-size:14px;line-height:1.4;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:14px 20px}
+.unit{max-width:1040px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+.bar{display:flex;align-items:center;gap:16px;min-height:36px}
+.bar h1{font-size:19px;font-weight:700;margin:0;letter-spacing:-.01em;white-space:nowrap}
+.bar .track{color:var(--muted);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button{font:inherit;color:var(--fg);background:var(--raised);border:1px solid var(--line);border-radius:4px;
+  padding:8px 14px;cursor:pointer}
+button:hover:not(:disabled){background:var(--raised-hi)}
+button:disabled{color:var(--dim);cursor:not-allowed}
+:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+.main{display:grid;grid-template-columns:minmax(0,620fr) minmax(0,360fr);gap:28px;align-items:stretch}
+@media (max-width:820px){.main{grid-template-columns:minmax(0,1fr)}}
+.display{background:var(--well);border-radius:6px;position:relative;min-height:0;display:flex;align-items:center;justify-content:center}
+#orbit{width:100%;height:auto;aspect-ratio:620/448;display:block;max-width:100%}
+.display .read{position:absolute;top:10px;left:14px;font-family:var(--mono);font-size:12px;color:var(--muted)}
+.display .off{position:absolute;top:10px;right:14px;font-family:var(--mono);font-size:12px;color:var(--amber)}
+.controls{display:flex;flex-direction:column;gap:16px;padding-top:12px;min-width:0}
+.transport{display:flex;gap:16px;align-items:center}
+.play{width:64px;height:64px;flex:none;border:none;border-radius:6px;background:var(--amber);display:grid;place-items:center;padding:0}
+.play:hover:not(:disabled){background:#f6be6a}
+.play svg{width:26px;height:26px;fill:var(--amber-dark)}
+.switch{flex:1;display:grid;grid-template-columns:1fr 1fr;background:var(--well);border-radius:5px;padding:3px;gap:3px;height:42px;min-width:0}
+.switch button{border:none;background:transparent;color:var(--muted);border-radius:3px;padding:0;display:flex;align-items:center;justify-content:center;gap:8px}
+.switch button[aria-pressed="true"]{background:var(--raised-hi);color:var(--fg)}
+.lamp{width:8px;height:8px;border-radius:50%;background:var(--dim)}
+.switch button[aria-pressed="true"] .lamp{background:var(--amber)}
+.hint{color:var(--dim);font-size:12.5px;margin:-6px 0 0}
+.hint kbd{font-family:var(--mono);font-size:11.5px;color:var(--muted)}
+@media (hover:none){.hint{display:none}}
+.knobs{display:grid;grid-template-columns:1fr 1fr;gap:10px 8px;justify-items:center}
+.knob{display:flex;flex-direction:column;align-items:center;gap:2px;user-select:none;-webkit-user-select:none;touch-action:none;cursor:ns-resize;border-radius:8px;padding:4px 8px}
+.knob svg{width:96px;height:96px;display:block}
+.knob .val{font-family:var(--mono);font-size:13.5px;color:var(--fg);font-variant-numeric:tabular-nums}
+.knob .lab{font-size:12.5px;color:var(--muted)}
+.knob:hover .val,.knob.drag .val,.knob:focus-visible .val{color:var(--amber)}
+.knob .cap{fill:var(--raised);stroke:var(--line)}
+.knob:hover .cap,.knob.drag .cap{fill:var(--raised-hi)}
+.export{display:flex;flex-direction:column;gap:8px}
+.export button{width:100%;padding:11px 14px}
+.progress{height:4px;background:var(--well)}
+.progress div{height:100%;width:0;background:var(--amber)}
+.wave{background:var(--well);border-radius:6px;padding:10px 8px;cursor:pointer;touch-action:none}
+#wave{width:100%;height:72px;display:block}
+.foot{display:flex;justify-content:space-between;gap:16px;align-items:baseline}
+.status{color:var(--muted);font-size:13px;min-width:0;overflow-wrap:anywhere}
+.time{font-family:var(--mono);font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.note{color:var(--dim);font-size:12.5px;margin:0}
+</style>
+
+<div class="unit">
+  <div class="bar">
+    <h1>8D Orbit</h1>
+    <span class="track" id="track">Demo loop</span>
+    <button id="open">Open song…</button>
+    <input type="file" id="file" accept="audio/*" hidden>
+  </div>
+
+  <div class="main">
+    <div class="display" id="drop">
+      <canvas id="orbit" width="1240" height="896" aria-label="Where the sound is around your head"></canvas>
+      <span class="read" id="read">000°  front</span>
+      <span class="off" id="off" hidden>ORIGINAL  (8D off)</span>
+    </div>
+
+    <div class="controls">
+      <div class="transport">
+        <button class="play" id="play" aria-label="Play"><svg viewBox="0 0 26 26" id="playIcon"><path d="M6 3v20l17-10z"/></svg></button>
+        <div class="switch" role="group" aria-label="Sound">
+          <button id="modeOrig" aria-pressed="false">Original</button>
+          <button id="mode8d" aria-pressed="true"><span class="lamp"></span>8D</button>
+        </div>
+      </div>
+      <p class="hint"><kbd>Space</kbd> play · <kbd>B</kbd> compare · <kbd>← →</kbd> skip 5 s</p>
+
+      <div class="knobs" id="knobs"></div>
+
+      <div class="export">
+        <button id="export">Export 8D file (.webm)</button>
+        <div class="progress" id="progress" hidden><div></div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="wave" id="waveBox"><canvas id="wave" aria-label="Song waveform. Click to jump."></canvas></div>
+  <div class="foot">
+    <span class="status" id="status" role="status">Headphones on, then press Play. Drop a song anywhere on the page to load it.</span>
+    <span class="time" id="time">0:00 / 0:16</span>
+  </div>
+  <p class="note">Your song stays in your browser and is never uploaded. On speakers the effect turns into plain left-right panning.</p>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/webm-muxer@5.0.3/build/webm-muxer.js"></script>
+<script>
+(() => {
+const $ = id => document.getElementById(id);
+const AMBER = "#f0a432", WELL = "#131415", RAISED = "#2d2e32", LINE = "#3e4044", MUTED = "#928f89", DIM = "#5c5a56", FG = "#eae7e2";
+const S = { lap: 8, dist: 2, verb: 0.3, vol: 1, bypass: false, buffer: null, name: "8D Orbit demo",
+  playing: false, ctx: null, graph: null, src: null, startAt: 0, offset: 0, phase: 0, peaks: null };
+
+/* ---------------- demo loop ---------------- */
+function makeDemo(sr = 44100) {
+  const n = sr * 16, L = new Float32Array(n), beat = 60 / 96;
+  const chords = [[220, 261.63, 329.63], [174.61, 220, 261.63], [196, 246.94, 293.66], [164.81, 207.65, 246.94]];
+  const mel = [440, 523.25, 659.25, 587.33, 523.25, 440, 392, 329.63];
+  for (let i = 0; i < n; i++) {
+    const t = i / sr, ch = chords[Math.floor(t / (beat * 4)) % 4];
+    let s = 0;
+    for (const f of ch) s += Math.sin(2 * Math.PI * f * t) * 0.07 + Math.sin(2 * Math.PI * f * 2.003 * t) * 0.02;
+    const bt = t % beat; s += Math.sin(2 * Math.PI * (50 + 90 * Math.exp(-bt * 30)) * bt) * Math.exp(-bt * 9) * 0.5;
+    const ht = (t + beat / 2) % beat; s += (Math.random() * 2 - 1) * Math.exp(-ht * 60) * 0.12;
+    s += Math.sin(2 * Math.PI * mel[Math.floor(t / (beat / 2)) % 8] * t) * Math.exp(-(t % (beat / 2)) * 6) * 0.12;
+    L[i] = s * 0.8;
+  }
+  const b = new AudioBuffer({ length: n, numberOfChannels: 2, sampleRate: sr });
+  b.copyToChannel(L, 0); b.copyToChannel(L, 1); return b;
+}
+
+/* ---------------- the 8D chain ---------------- */
+function impulse(ctx, secs = 1.8) {
+  const n = Math.floor(ctx.sampleRate * secs), pre = Math.floor(ctx.sampleRate * 0.015), b = ctx.createBuffer(2, n + pre, ctx.sampleRate);
+  for (let c = 0; c < 2; c++) { const d = b.getChannelData(c);
+    for (let i = 0; i < n; i++) d[pre + i] = (Math.random() * 2 - 1) * Math.exp(-6.9 * i / n); }
+  return b;
+}
+const dryGain = () => S.bypass ? 0 : 1 - S.verb * 0.35;
+const wetGain = () => S.bypass ? 0 : S.verb * (0.5 + 0.12 * S.dist) * 1.6;
+function buildGraph(ctx, phase) {
+  const input = new GainNode(ctx);
+  const mono = new GainNode(ctx, { channelCount: 1, channelCountMode: "explicit", channelInterpretation: "speakers" });
+  const panner = new PannerNode(ctx, { panningModel: "HRTF", distanceModel: "inverse", refDistance: 1, rolloffFactor: 0.35 });
+  // x = r·sin(θ), z = −r·cos(θ): θ = 0 in front, 90° on the right. Phase-shifted waves resume where the dial is.
+  const f = 1 / S.lap;
+  const wave = (re, im) => ctx.createPeriodicWave(new Float32Array([0, re]), new Float32Array([0, im]), { disableNormalization: true });
+  const sx = new OscillatorNode(ctx, { frequency: f, periodicWave: wave(Math.sin(phase), Math.cos(phase)) });
+  const cz = new OscillatorNode(ctx, { frequency: f, periodicWave: wave(Math.cos(phase), -Math.sin(phase)) });
+  const rx = new GainNode(ctx, { gain: S.dist }), rz = new GainNode(ctx, { gain: -S.dist });
+  sx.connect(rx).connect(panner.positionX); cz.connect(rz).connect(panner.positionZ);
+  sx.start(); cz.start();
+  const dry = new GainNode(ctx, { gain: dryGain() }), wet = new GainNode(ctx, { gain: wetGain() });
+  const conv = new ConvolverNode(ctx, { buffer: impulse(ctx) });
+  const direct = new GainNode(ctx, { gain: S.bypass ? 1 : 0 });
+  const out = new GainNode(ctx, { gain: S.vol });
+  input.connect(mono).connect(panner);
+  panner.connect(dry).connect(out); panner.connect(conv).connect(wet).connect(out);
+  input.connect(direct).connect(out);
+  out.connect(ctx.destination);
+  return { input, oscs: [sx, cz], rx, rz, dry, wet, direct, out };
+}
+function applyParams() {
+  const g = S.graph; if (!g) return; const t = S.ctx.currentTime;
+  g.oscs.forEach(o => o.frequency.setValueAtTime(1 / S.lap, t));
+  g.rx.gain.setTargetAtTime(S.dist, t, 0.05); g.rz.gain.setTargetAtTime(-S.dist, t, 0.05);
+  g.dry.gain.setTargetAtTime(dryGain(), t, 0.03); g.wet.gain.setTargetAtTime(wetGain(), t, 0.03);
+  g.direct.gain.setTargetAtTime(S.bypass ? 1 : 0, t, 0.03); g.out.gain.setTargetAtTime(S.vol, t, 0.03);
+}
+
+/* ---------------- playback ---------------- */
+let analyser = null; const timeBuf = new Float32Array(2048);
+function ensureCtx() {
+  if (!S.ctx) { S.ctx = new AudioContext(); analyser = new AnalyserNode(S.ctx, { fftSize: 2048 }); }
+  return S.ctx;
+}
+const position = () => S.playing ? S.offset + (S.ctx.currentTime - S.startAt) : S.offset;
+function play() {
+  const ctx = ensureCtx(); if (ctx.state === "suspended") ctx.resume();
+  if (S.offset >= S.buffer.duration) S.offset = 0;
+  S.graph = buildGraph(ctx, S.phase);
+  const src = new AudioBufferSourceNode(ctx, { buffer: S.buffer });
+  src.connect(S.graph.input); src.connect(analyser);
+  src.onended = () => { if (S.src === src) pause(true); };
+  src.start(0, S.offset); S.src = src; S.startAt = ctx.currentTime; S.playing = true; setPlayIcon();
+}
+function pause(ended = false) {
+  if (!S.playing) return;
+  S.offset = ended ? 0 : position(); S.playing = false;
+  const src = S.src, g = S.graph; S.src = null; S.graph = null;
+  try { src.stop(); } catch {}
+  if (g) setTimeout(() => { g.oscs.forEach(o => { try { o.stop(); } catch {} }); g.out.disconnect(); }, 2500);
+  setPlayIcon();
+}
+const toggle = () => S.playing ? pause() : play();
+function seek(sec) { const was = S.playing; if (was) pause(); S.offset = Math.max(0, Math.min(sec, S.buffer.duration)); if (was) play(); }
+function setPlayIcon() {
+  $("playIcon").innerHTML = S.playing ? '<rect x="5" y="3" width="6" height="20" rx="1"/><rect x="15" y="3" width="6" height="20" rx="1"/>' : '<path d="M6 3v20l17-10z"/>';
+  $("play").setAttribute("aria-label", S.playing ? "Pause" : "Play");
+}
+function setBypass(v) {
+  S.bypass = v; $("modeOrig").setAttribute("aria-pressed", v); $("mode8d").setAttribute("aria-pressed", !v);
+  $("off").hidden = !v; applyParams();
+}
+
+/* ---------------- knobs ---------------- */
+const SWEEP0 = 225, SWEEP1 = -45;
+function arcPath(r, a0, a1) {
+  const pt = a => [48 + r * Math.cos(a * Math.PI / 180), 48 - r * Math.sin(a * Math.PI / 180)];
+  const [x0, y0] = pt(a0), [x1, y1] = pt(a1), large = Math.abs(a0 - a1) > 180 ? 1 : 0;
+  return `M${x0.toFixed(2)} ${y0.toFixed(2)} A${r} ${r} 0 ${large} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+}
+function makeKnob({ label, lo, hi, value, step, fmt, set }) {
+  const el = document.createElement("div");
+  el.className = "knob"; el.tabIndex = 0; el.setAttribute("role", "slider"); el.setAttribute("aria-label", label);
+  el.setAttribute("aria-valuemin", lo); el.setAttribute("aria-valuemax", hi);
+  el.innerHTML = `<svg viewBox="0 0 96 96" aria-hidden="true">
+      <path d="${arcPath(39, SWEEP0, SWEEP1)}" stroke="${WELL}" stroke-width="5" fill="none" stroke-linecap="round"/>
+      <path class="fill" stroke="${AMBER}" stroke-width="5" fill="none" stroke-linecap="round"/>
+      <circle class="cap" cx="48" cy="48" r="30" stroke-width="1"/>
+      <line class="ptr" stroke="${FG}" stroke-width="3" stroke-linecap="round"/></svg>
+    <span class="val"></span><span class="lab">${label}</span>`;
+  const fill = el.querySelector(".fill"), ptr = el.querySelector(".ptr"), val = el.querySelector(".val");
+  let v = value; const def = value;
+  function render() {
+    const t = (v - lo) / (hi - lo), ang = SWEEP0 + (SWEEP1 - SWEEP0) * t, a = ang * Math.PI / 180;
+    fill.setAttribute("d", t > 0.001 ? arcPath(39, SWEEP0, ang) : "");
+    ptr.setAttribute("x1", 48 + 8 * Math.cos(a)); ptr.setAttribute("y1", 48 - 8 * Math.sin(a));
+    ptr.setAttribute("x2", 48 + 24 * Math.cos(a)); ptr.setAttribute("y2", 48 - 24 * Math.sin(a));
+    val.textContent = fmt(v); el.setAttribute("aria-valuenow", v.toFixed(2)); el.setAttribute("aria-valuetext", fmt(v));
+  }
+  function setV(nv) { v = Math.min(hi, Math.max(lo, nv)); set(v); render(); }
+  let drag = null;
+  el.addEventListener("pointerdown", e => { drag = { y: e.clientY, v }; el.classList.add("drag"); el.setPointerCapture(e.pointerId); e.preventDefault(); el.focus(); });
+  el.addEventListener("pointermove", e => { if (!drag) return; setV(drag.v + (drag.y - e.clientY) / (e.shiftKey ? 900 : 180) * (hi - lo)); });
+  const end = () => { drag = null; el.classList.remove("drag"); };
+  el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
+  el.addEventListener("dblclick", () => setV(def));
+  el.addEventListener("wheel", e => { e.preventDefault(); setV(v + (e.deltaY < 0 ? step : -step)); }, { passive: false });
+  el.addEventListener("keydown", e => {
+    const k = { ArrowUp: step, ArrowRight: step, ArrowDown: -step, ArrowLeft: -step }[e.key];
+    if (k) { e.preventDefault(); e.stopPropagation(); setV(v + k); }
+    if (e.key === "Home") setV(lo); if (e.key === "End") setV(hi);
+  });
+  render(); return el;
+}
+[
+  { label: "Lap time", lo: 2, hi: 20, value: 8, step: 0.5, fmt: v => v.toFixed(1) + " s", set: v => { S.lap = v; applyParams(); } },
+  { label: "Distance", lo: 0.5, hi: 5, value: 2, step: 0.1, fmt: v => v.toFixed(1) + " m", set: v => { S.dist = v; applyParams(); } },
+  { label: "Reverb", lo: 0, hi: 0.8, value: 0.3, step: 0.02, fmt: v => Math.round(v * 100) + " %", set: v => { S.verb = v; applyParams(); } },
+  { label: "Volume", lo: 0, hi: 2, value: 1, step: 0.05, fmt: v => Math.round(v * 100) + " %", set: v => { S.vol = v; applyParams(); } },
+].forEach(k => $("knobs").appendChild(makeKnob(k)));
+
+/* ---------------- loading ---------------- */
+const status = t => { $("status").textContent = t; };
+function setBuffer(buf, name) {
+  S.buffer = buf; S.offset = 0; S.name = name;
+  const cols = 1200, L = buf.getChannelData(0), R = buf.numberOfChannels > 1 ? buf.getChannelData(1) : L, per = Math.max(1, Math.floor(buf.length / cols));
+  const peaks = new Float32Array(cols); let max = 1e-6;
+  for (let c = 0; c < cols; c++) { let m = 0; const s0 = c * per, s1 = Math.min(buf.length, s0 + per);
+    for (let i = s0; i < s1; i += 4) { const a = Math.max(Math.abs(L[i]), Math.abs(R[i])); if (a > m) m = a; }
+    peaks[c] = m; if (m > max) max = m; }
+  for (let c = 0; c < cols; c++) peaks[c] /= max;
+  S.peaks = peaks;
+}
+async function loadFile(file) {
+  if (!file) return;
+  status(`Opening ${file.name}…`);
+  try {
+    const buf = await ensureCtx().decodeAudioData(await file.arrayBuffer());
+    pause(); setBuffer(buf, file.name.replace(/\.[^.]+$/, "") || "song");
+    $("track").textContent = file.name; status("Ready. Press Space to play.");
+  } catch { status(`Couldn't open ${file.name}. Try an MP3, WAV, M4A, OGG or FLAC file.`); }
+}
+$("open").onclick = () => $("file").click();
+$("file").onchange = () => { loadFile($("file").files[0]); $("file").value = ""; };
+addEventListener("dragover", e => e.preventDefault());
+addEventListener("drop", e => { e.preventDefault(); loadFile(e.dataTransfer.files[0]); });
+
+/* ---------------- export: offline render → Opus in WebM ---------------- */
+async function exportFile() {
+  const btn = $("export"), bar = $("progress"), fill = bar.firstElementChild;
+  btn.disabled = true; bar.hidden = false; fill.style.width = "0";
+  try {
+    status("Rendering the 8D mix…");
+    const sr = 48000, ctx = new OfflineAudioContext({ numberOfChannels: 2, length: Math.ceil(S.buffer.duration * sr) + sr * 2, sampleRate: sr });
+    const g = buildGraph(ctx, 0), src = new AudioBufferSourceNode(ctx, { buffer: S.buffer }); src.connect(g.input); src.start(0);
+    const out = await ctx.startRendering(); fill.style.width = "40%";
+    if (!("AudioEncoder" in window) || !window.WebMMuxer) throw new Error("nocodec");
+    const cfg = { codec: "opus", sampleRate: sr, numberOfChannels: 2, bitrate: 192000 };
+    if (!(await AudioEncoder.isConfigSupported(cfg)).supported) throw new Error("nocodec");
+    const target = new WebMMuxer.ArrayBufferTarget();
+    const muxer = new WebMMuxer.Muxer({ target, audio: { codec: "A_OPUS", sampleRate: sr, numberOfChannels: 2 } });
+    let err = null; const enc = new AudioEncoder({ output: (c, m) => muxer.addAudioChunk(c, m), error: e => { err = e; } });
+    enc.configure(cfg);
+    const L = out.getChannelData(0), R = out.getChannelData(1), step = 4800;
+    for (let i = 0; i < out.length; i += step) {
+      const n = Math.min(step, out.length - i), d = new Float32Array(n * 2);
+      d.set(L.subarray(i, i + n), 0); d.set(R.subarray(i, i + n), n);
+      enc.encode(new AudioData({ format: "f32-planar", sampleRate: sr, numberOfFrames: n, numberOfChannels: 2, timestamp: Math.round(i / sr * 1e6), data: d }));
+      if (i % (step * 200) === 0) { fill.style.width = (40 + 60 * i / out.length) + "%"; status(`Encoding… ${Math.round(i / out.length * 100)}%`); await new Promise(r => setTimeout(r)); }
+    }
+    await enc.flush(); if (err) throw err; muxer.finalize(); fill.style.width = "100%";
+    const blob = new Blob([target.buffer], { type: "audio/webm" });
+    const downloads = await window.claude?.use?.("downloads");
+    if (!downloads) { status("Saving isn't available in this view. Open the page in a browser to export."); return; }
+    status("Confirm the save…");
+    await downloads.save({ filename: `${S.name} (8D).webm`, data: blob });
+    status(`Saved "${S.name} (8D).webm" (${(blob.size / 1048576).toFixed(1)} MB).`);
+  } catch (e) {
+    const code = e && e.code;
+    status(e && e.message === "nocodec" ? "This browser can't encode audio. Export works in Chrome or Edge."
+      : code === "declined" ? "Save cancelled."
+      : code === "rate_limited" ? "A save prompt is already open. Try again in a moment."
+      : code === "host_unavailable" ? "This app can't save files. Open the page in a browser to export."
+      : "Export failed. Try a shorter song or another browser.");
+  } finally { btn.disabled = false; setTimeout(() => { bar.hidden = true; }, 800); }
+}
+$("export").onclick = exportFile;
+
+/* ---------------- controls ---------------- */
+$("play").onclick = toggle;
+$("modeOrig").onclick = () => setBypass(true);
+$("mode8d").onclick = () => setBypass(false);
+addEventListener("keydown", e => {
+  if (e.target.closest && e.target.closest("input,.knob")) return;
+  if (e.key === " " && e.target.tagName !== "BUTTON") { e.preventDefault(); toggle(); }
+  else if (e.key === "b" || e.key === "B") setBypass(!S.bypass);
+  else if (e.key === "ArrowLeft") seek(position() - 5);
+  else if (e.key === "ArrowRight") seek(position() + 5);
+});
+
+/* waveform seek */
+const wc = $("wave"), wx = wc.getContext("2d"); let seekFrac = null;
+const fracAt = e => { const r = wc.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); };
+$("waveBox").addEventListener("pointerdown", e => { seekFrac = fracAt(e); $("waveBox").setPointerCapture(e.pointerId); });
+$("waveBox").addEventListener("pointermove", e => { if (seekFrac !== null) seekFrac = fracAt(e); });
+$("waveBox").addEventListener("pointerup", e => { if (seekFrac === null) return; const f = fracAt(e); seekFrac = null; seek(f * S.buffer.duration); });
+
+/* ---------------- drawing ---------------- */
+const oc = $("orbit"), ox = oc.getContext("2d"), trail = [], parts = [];
+let lastT = performance.now(), ballR = 22, levelAvg = 0, lastHit = 0;
+const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const sides = ["front", "front right", "right", "back right", "back", "back left", "left", "front left"];
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function level() {
+  if (!S.playing || !analyser) return 0;
+  analyser.getFloatTimeDomainData(timeBuf); let s = 0;
+  for (let i = 0; i < timeBuf.length; i++) s += timeBuf[i] * timeBuf[i];
+  return Math.sqrt(s / timeBuf.length);
+}
+function drawOrbit(dt, now) {
+  const W = oc.width, H = oc.height, cx = W / 2, cy = H / 2 + 12, R = 184 + (S.dist - 0.5) / 4.5 * 176;
+  ox.clearRect(0, 0, W, H);
+  ox.strokeStyle = "#2c2d30"; ox.lineWidth = 2; ox.beginPath(); ox.arc(cx, cy, R, 0, Math.PI * 2); ox.stroke();
+  for (let d = 0; d < 360; d += 15) {
+    const a = d * Math.PI / 180, big = d % 90 === 0, ln = big ? 20 : 10;
+    ox.strokeStyle = big ? MUTED : LINE; ox.lineWidth = 2; ox.beginPath();
+    ox.moveTo(cx + (R - ln) * Math.sin(a), cy - (R - ln) * Math.cos(a)); ox.lineTo(cx + R * Math.sin(a), cy - R * Math.cos(a)); ox.stroke();
+  }
+  ox.fillStyle = DIM; ox.font = "26px " + getComputedStyle(document.documentElement).getPropertyValue("--mono"); ox.textAlign = "center"; ox.textBaseline = "middle";
+  ox.fillText("FRONT", cx, cy - R - 32); ox.fillText("BACK", cx, cy + R + 32); ox.fillText("L", cx - R - 32, cy); ox.fillText("R", cx + R + 32, cy);
+  // listener from above
+  ox.fillStyle = RAISED;
+  [-66, 66].forEach(ex => { ox.beginPath(); ox.ellipse(cx + ex, cy, 12, 24, 0, 0, Math.PI * 2); ox.fill(); });
+  ox.beginPath(); ox.moveTo(cx - 14, cy - 56); ox.lineTo(cx, cy - 78); ox.lineTo(cx + 14, cy - 56); ox.fill();
+  ox.beginPath(); ox.arc(cx, cy, 60, 0, Math.PI * 2); ox.fill(); ox.strokeStyle = LINE; ox.lineWidth = 2; ox.stroke();
+
+  const th = S.phase, bx = cx + R * Math.sin(th), by = cy - R * Math.cos(th), lit = S.bypass ? MUTED : AMBER;
+  const lv = level();
+  ballR += ((20 + Math.min(lv, 0.5) * 52) - ballR) * Math.min(1, dt * 12);
+  if (S.playing && !reduced && now - lastHit > 180) {
+    if (lv > 0.06 && lv > levelAvg * 1.5 && parts.length < 60) {
+      for (let i = 0; i < 4; i++) { const a = th + (Math.random() - 0.5) * 1.4, sp = 320 + Math.random() * 360;
+        parts.push({ x: bx, y: by, vx: Math.sin(a) * sp, vy: -Math.cos(a) * sp, r: 5 + Math.random() * 5, life: 1.4 + Math.random() * 0.8, age: 0 }); }
+      lastHit = now;
+    }
+    levelAvg += (lv - levelAvg) * 0.15;
+  }
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i]; p.vy += 1040 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.age += dt;
+    if (p.x < p.r || p.x > W - p.r) { p.vx *= -0.8; p.x = Math.min(Math.max(p.x, p.r), W - p.r); }
+    if (p.y > H - p.r) { p.vy *= -0.7; p.vx *= 0.95; p.y = H - p.r; }
+    if (p.y < p.r) { p.vy = Math.abs(p.vy) * 0.8; p.y = p.r; }
+    if (p.age > p.life) { parts.splice(i, 1); continue; }
+    ox.globalAlpha = 1 - p.age / p.life; ox.fillStyle = lit; ox.beginPath(); ox.arc(p.x, p.y, p.r, 0, Math.PI * 2); ox.fill();
+  }
+  trail.push([bx, by]); if (trail.length > 22) trail.shift();
+  trail.forEach(([x, y], i) => { ox.globalAlpha = i / trail.length * 0.4; ox.fillStyle = lit; ox.beginPath(); ox.arc(x, y, 6 + i * 0.3, 0, Math.PI * 2); ox.fill(); });
+  ox.globalAlpha = 1; ox.fillStyle = lit; ox.beginPath(); ox.arc(bx, by, ballR, 0, Math.PI * 2); ox.fill();
+
+  const deg = Math.round(th * 180 / Math.PI) % 360;
+  $("read").textContent = `${String(deg).padStart(3, "0")}°  ${sides[Math.floor(((deg + 22.5) % 360) / 45)]}`;
+}
+function drawWave() {
+  const r = wc.getBoundingClientRect(), dpr = devicePixelRatio || 1, W = Math.round(r.width * dpr), H = Math.round(r.height * dpr);
+  if (!W) return;
+  if (wc.width !== W || wc.height !== H) { wc.width = W; wc.height = H; }
+  wx.clearRect(0, 0, W, H);
+  const dur = S.buffer.duration, pos = seekFrac !== null ? seekFrac * dur : Math.min(position(), dur), px = pos / dur * W, mid = H / 2;
+  const pk = S.peaks, bw = Math.max(1, dpr);
+  for (let x = 0; x < W; x += bw) {
+    const v = pk[Math.min(pk.length - 1, Math.floor(x / W * pk.length))], a = Math.max(dpr, v * (mid - 2 * dpr));
+    wx.fillStyle = x < px ? AMBER : DIM; wx.fillRect(x, mid - a, bw, a * 2);
+  }
+  wx.fillStyle = FG; wx.fillRect(px - dpr, 0, 2 * dpr, H);
+  $("time").textContent = `${fmt(pos)} / ${fmt(dur)}`;
+}
+function frame(now) {
+  const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
+  if (S.playing) S.phase = (S.phase + dt * 2 * Math.PI / S.lap) % (2 * Math.PI);
+  drawOrbit(dt, now); drawWave();
+  requestAnimationFrame(frame);
+}
+
+setBuffer(makeDemo(), "8D Orbit demo");
+S.phase = Math.PI / 3.6;   // resting frame: sound sits front-right
+requestAnimationFrame(frame);
+})();
+</script>
