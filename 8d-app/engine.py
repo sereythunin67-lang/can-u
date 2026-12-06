@@ -28,11 +28,12 @@ def make_impulse(sr, seconds=1.8, predelay=0.015, seed=7):
 
 
 class Orbit8D:
-    def __init__(self, sr, lap=8.0, distance=2.0, reverb=0.3):
+    def __init__(self, sr, lap=8.0, distance=2.0, reverb=0.3, volume=1.0):
         self.sr = sr
         self.lap = lap            # seconds per full circle
         self.distance = distance  # metres from the head (0.5 - 5)
         self.reverb = reverb      # 0 - 1
+        self.volume = volume      # output gain, 0 - 2
         self.bypass = False
         self.ir = make_impulse(sr)
         self._ir_fft = {}
@@ -62,7 +63,7 @@ class Orbit8D:
         self.phase = (self.phase + 2 * np.pi * n / self.sr / self.lap) % (2 * np.pi)
         if self.bypass or n == 0:
             self.reset()
-            return block.astype(np.float32)
+            return np.clip(block * self.volume, -1, 1).astype(np.float32)
 
         x = np.sin(theta)   # +1 = right ear side
         z = np.cos(theta)   # +1 = in front, -1 = behind
@@ -106,12 +107,13 @@ class Orbit8D:
         wet_gain = self.reverb * (0.5 + 0.12 * self.distance)
         wet = self._reverb(dry)
         out = dry * (1 - 0.35 * self.reverb) + wet * wet_gain
-        return np.tanh(out * 0.9).astype(np.float32)
+        # 8D processing loses some loudness (mono fold + split between ears); make it back up
+        return np.tanh(out * 1.35 * self.volume).astype(np.float32)
 
 
-def render(audio, sr, lap, distance, reverb, block_sec=0.5, progress=None):
+def render(audio, sr, lap, distance, reverb, volume=1.0, block_sec=0.5, progress=None):
     """Process a whole song (float32 (n, 2)) and return the 8D version, including the reverb tail."""
-    eng = Orbit8D(sr, lap, distance, reverb)
+    eng = Orbit8D(sr, lap, distance, reverb, volume)
     step = int(sr * block_sec)
     padded = np.concatenate([audio, np.zeros((int(sr * 2), 2), np.float32)])
     out = np.empty_like(padded)

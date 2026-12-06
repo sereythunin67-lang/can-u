@@ -23,19 +23,22 @@ import pygame
 
 from engine import Orbit8D, make_demo, render
 
-W, H = 1040, 640
-VIEW = pygame.Rect(0, 0, 640, 560)        # orbit view
-SEEK = pygame.Rect(30, 585, 580, 10)      # seek bar
-PANEL_X = 660
+W, H = 1040, 660
+VIEW = pygame.Rect(16, 60, 620, 448)      # orbit display
+WAVE = pygame.Rect(16, 522, W - 32, 92)   # waveform / seek
+PANEL_X = 664                             # left edge of the control column
 
-BG = (12, 19, 24)
-PANEL = (19, 29, 36)
-LINE = (40, 56, 66)
-FG = (228, 237, 241)
-MUTED = (143, 161, 173)
-ACCENT = (63, 208, 198)
-ACCENT_DARK = (6, 32, 31)
-HEAD = (30, 44, 53)
+# graphite body, recessed displays, amber indicator light
+BG = (30, 31, 33)
+WELL = (19, 20, 21)
+RAISED = (45, 46, 50)
+RAISED_HI = (56, 57, 62)
+LINE = (62, 64, 68)
+FG = (234, 231, 226)
+MUTED = (146, 143, 137)
+DIM = (92, 90, 86)
+AMBER = (240, 164, 50)
+AMBER_DARK = (40, 26, 8)
 
 CHUNK_SEC = 0.2
 
@@ -75,6 +78,22 @@ def load_song(path, sr):
         raw = subprocess.run([ff, "-v", "error", "-i", path, "-f", "s16le", "-ac", "2", "-ar", str(sr), "-"],
                              capture_output=True, check=True, **NO_WINDOW).stdout
         return np.frombuffer(raw, np.int16).reshape(-1, 2).astype(np.float32) / 32768.0
+
+
+def waveform_peaks(audio, columns):
+    """Loudest sample in each screen column, for the seek bar."""
+    mono = np.abs(audio).max(axis=1)
+    edges = np.linspace(0, len(mono), columns + 1).astype(int)
+    peaks = np.maximum.reduceat(mono, edges[:-1]) if len(mono) else np.zeros(columns)
+    return peaks / max(peaks.max(), 1e-6)
+
+
+def free_path(base, ext):
+    """'song (8D).wav', or 'song (8D 2).wav' if that already exists, and so on."""
+    path, n = f"{base} (8D).{ext}", 2
+    while os.path.exists(path):
+        path, n = f"{base} (8D {n}).{ext}", n + 1
+    return path
 
 
 def write_wav(path, audio, sr):
@@ -217,24 +236,43 @@ class Player:
         return self.current["level"] if self.current else 0.0
 
 
-# ---------------------------------------------------------------- widgets
+# ---------------------------------------------------------------- drawing helpers
+def font(size, bold=False, mono=False):
+    names = ("consolas,menlo,sfmono,dejavusansmono,couriernew" if mono
+             else "segoeui,segoeuisemibold,helveticaneue,helvetica,ubuntu,dejavusans,arial")
+    return pygame.font.SysFont(names, size, bold=bold)
+
+
+def mix(a, b, t):
+    return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
+
+
+def thick_arc(surf, color, center, radius, a0, a1, width):
+    """Smooth arc from angle a0 to a1 (degrees, counter-clockwise, 0 = right)."""
+    steps = max(2, int(abs(a1 - a0) / 3))
+    for i in range(steps + 1):
+        a = math.radians(a0 + (a1 - a0) * i / steps)
+        pygame.draw.circle(surf, color, (center[0] + radius * math.cos(a), center[1] - radius * math.sin(a)), width / 2)
+
+
+def blit_text(surf, f, text, color, pos, anchor="topleft"):
+    img = f.render(text, True, color)
+    r = img.get_rect(**{anchor: pos})
+    surf.blit(img, r)
+    return r
+
+
+# ---------------------------------------------------------------- controls
 class Button:
-    def __init__(self, rect, label, action, primary=False):
-        self.rect, self.label, self.action, self.primary = pygame.Rect(rect), label, action, primary
+    def __init__(self, rect, label, action):
+        self.rect, self.label, self.action = pygame.Rect(rect), label, action
         self.enabled = True
 
-    def draw(self, surf, font, mouse):
-        hover = self.rect.collidepoint(mouse) and self.enabled
-        if self.primary:
-            bg, fg, border = (ACCENT if not hover else (95, 225, 215)), ACCENT_DARK, ACCENT
-        else:
-            bg, fg, border = ((28, 42, 51) if hover else PANEL), FG, LINE
-        if not self.enabled:
-            fg = MUTED
-        pygame.draw.rect(surf, bg, self.rect, border_radius=10)
-        pygame.draw.rect(surf, border, self.rect, 1, border_radius=10)
-        t = font.render(self.label, True, fg)
-        surf.blit(t, t.get_rect(center=self.rect.center))
+    def draw(self, surf, f, mouse):
+        hover = self.enabled and self.rect.collidepoint(mouse)
+        pygame.draw.rect(surf, RAISED_HI if hover else RAISED, self.rect, border_radius=4)
+        pygame.draw.rect(surf, LINE, self.rect, 1, border_radius=4)
+        blit_text(surf, f, self.label, FG if self.enabled else DIM, self.rect.center, "center")
 
     def click(self, pos):
         if self.enabled and self.rect.collidepoint(pos):
@@ -243,64 +281,130 @@ class Button:
         return False
 
 
-class Slider:
-    def __init__(self, x, y, w, label, lo, hi, value, fmt, on_change):
-        self.track = pygame.Rect(x, y + 30, w, 6)
-        self.label, self.lo, self.hi, self.value, self.fmt, self.on_change = label, lo, hi, value, fmt, on_change
-        self.dragging = False
+class PlayButton(Button):
+    def __init__(self, rect, player):
+        super().__init__(rect, "", player.toggle)
+        self.player = player
 
-    def _knob_x(self):
-        return self.track.x + (self.value - self.lo) / (self.hi - self.lo) * self.track.w
+    def draw(self, surf, f, mouse):
+        hover = self.rect.collidepoint(mouse)
+        pygame.draw.rect(surf, mix(AMBER, FG, 0.2) if hover else AMBER, self.rect, border_radius=6)
+        cx, cy = self.rect.center
+        if self.player.playing:
+            for dx in (-9, 4):
+                pygame.draw.rect(surf, AMBER_DARK, (cx + dx, cy - 12, 6, 24), border_radius=1)
+        else:
+            pygame.draw.polygon(surf, AMBER_DARK, [(cx - 8, cy - 13), (cx - 8, cy + 13), (cx + 13, cy)])
 
-    def draw(self, surf, font, small):
-        surf.blit(font.render(self.label, True, FG), (self.track.x, self.track.y - 30))
-        v = small.render(self.fmt(self.value), True, MUTED)
-        surf.blit(v, (self.track.right - v.get_width(), self.track.y - 27))
-        pygame.draw.rect(surf, LINE, self.track, border_radius=3)
-        kx = self._knob_x()
-        pygame.draw.rect(surf, ACCENT, (self.track.x, self.track.y, kx - self.track.x, self.track.h), border_radius=3)
-        pygame.draw.circle(surf, ACCENT, (int(kx), self.track.centery), 10)
-        pygame.draw.circle(surf, BG, (int(kx), self.track.centery), 4)
 
-    def handle(self, ev):
-        hit = self.track.inflate(0, 26)
-        if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1 and hit.collidepoint(ev.pos):
-            self.dragging = True
-        elif ev.type == pygame.MOUSEBUTTONUP and ev.button == 1:
-            self.dragging = False
-        if self.dragging and ev.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEMOTION):
-            f = min(1, max(0, (ev.pos[0] - self.track.x) / self.track.w))
-            self.value = self.lo + f * (self.hi - self.lo)
-            self.on_change(self.value)
+class ModeSwitch:
+    """Two-position switch: Original | 8D. The lamp is lit while 8D is on."""
+
+    def __init__(self, rect, engine):
+        self.rect, self.engine = pygame.Rect(rect), engine
+
+    def draw(self, surf, f, mouse):
+        pygame.draw.rect(surf, WELL, self.rect, border_radius=5)
+        half = self.rect.w // 2
+        on_8d = not self.engine.bypass
+        seg = pygame.Rect(self.rect.x + (half if on_8d else 0) + 3, self.rect.y + 3, half - 6, self.rect.h - 6)
+        pygame.draw.rect(surf, RAISED_HI, seg, border_radius=3)
+        left = pygame.Rect(self.rect.x, self.rect.y, half, self.rect.h)
+        right = pygame.Rect(self.rect.x + half, self.rect.y, half, self.rect.h)
+        blit_text(surf, f, "Original", FG if not on_8d else MUTED, left.center, "center")
+        r = blit_text(surf, f, "8D", FG if on_8d else MUTED, (right.centerx + 8, right.centery), "center")
+        pygame.draw.circle(surf, AMBER if on_8d else DIM, (r.left - 12, right.centery), 4)
+
+    def click(self, pos):
+        if self.rect.collidepoint(pos):
+            self.engine.bypass = not self.engine.bypass
             return True
         return False
 
 
-# ---------------------------------------------------------------- bouncing particles
+class Knob:
+    """Rotary control. Drag up/down (hold Shift for fine), scroll, or double-click to reset."""
+    SWEEP = (225, -45)
+
+    def __init__(self, center, label, lo, hi, value, fmt, on_change, step):
+        self.c, self.label, self.lo, self.hi = center, label, lo, hi
+        self.value = self.default = value
+        self.fmt, self.on_change, self.step = fmt, on_change, step
+        self.drag = None
+        self.last_click = 0.0
+        self.r = 30
+
+    def _set(self, v):
+        self.value = min(self.hi, max(self.lo, v))
+        self.on_change(self.value)
+
+    def hit(self, pos):
+        return math.dist(pos, self.c) <= self.r + 10
+
+    def handle(self, ev):
+        if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1 and self.hit(ev.pos):
+            now = time.perf_counter()
+            if now - self.last_click < 0.35:
+                self._set(self.default)
+            self.last_click = now
+            self.drag = (ev.pos[1], self.value)
+            return True
+        if ev.type == pygame.MOUSEBUTTONUP and ev.button == 1 and self.drag:
+            self.drag = None
+            return True
+        if ev.type == pygame.MOUSEMOTION and self.drag:
+            y0, v0 = self.drag
+            fine = pygame.key.get_mods() & pygame.KMOD_SHIFT
+            self._set(v0 + (y0 - ev.pos[1]) / (900 if fine else 180) * (self.hi - self.lo))
+            return True
+        if ev.type == pygame.MOUSEWHEEL and self.hit(pygame.mouse.get_pos()):
+            self._set(self.value + ev.y * self.step)
+            return True
+        return False
+
+    def draw(self, surf, f_label, f_value, mouse):
+        cx, cy = self.c
+        t = (self.value - self.lo) / (self.hi - self.lo)
+        a0, a1 = self.SWEEP
+        ang = a0 + (a1 - a0) * t
+        thick_arc(surf, WELL, self.c, self.r + 9, a0, a1, 5)
+        thick_arc(surf, AMBER, self.c, self.r + 9, a0, ang, 5)
+        active = self.drag or self.hit(mouse)
+        pygame.draw.circle(surf, RAISED_HI if active else RAISED, self.c, self.r)
+        pygame.draw.circle(surf, LINE, self.c, self.r, 1)
+        a = math.radians(ang)
+        pygame.draw.line(surf, FG, (cx + 8 * math.cos(a), cy - 8 * math.sin(a)),
+                         (cx + (self.r - 6) * math.cos(a), cy - (self.r - 6) * math.sin(a)), 3)
+        blit_text(surf, f_value, self.fmt(self.value), AMBER if active else FG, (cx, cy + self.r + 18), "midtop")
+        blit_text(surf, f_label, self.label, MUTED, (cx, cy + self.r + 38), "midtop")
+
+
+# ---------------------------------------------------------------- bouncing balls
 class Particle:
     def __init__(self, x, y, angle):
-        speed = random.uniform(180, 420)
-        a = angle + random.uniform(-0.9, 0.9)
+        speed = random.uniform(160, 340)
+        a = angle + random.uniform(-0.7, 0.7)
         self.x, self.y = x, y
         self.vx, self.vy = math.sin(a) * speed, -math.cos(a) * speed
-        self.r = random.uniform(3, 7)
-        self.life = random.uniform(1.6, 2.6)
+        self.r = random.uniform(2.5, 5)
+        self.life = random.uniform(1.4, 2.2)
         self.age = 0.0
 
     def step(self, dt):
-        self.vy += 520 * dt                  # gravity
+        self.vy += 520 * dt                       # gravity
         self.x += self.vx * dt
         self.y += self.vy * dt
-        if self.x - self.r < VIEW.left or self.x + self.r > VIEW.right:
+        box = VIEW.inflate(-6, -6)
+        if not box.left + self.r <= self.x <= box.right - self.r:
             self.vx *= -0.8
-            self.x = min(max(self.x, VIEW.left + self.r), VIEW.right - self.r)
-        if self.y + self.r > VIEW.bottom:
-            self.vy *= -0.72                 # bounce off the floor, losing energy
-            self.vx *= 0.96
-            self.y = VIEW.bottom - self.r
-        if self.y - self.r < VIEW.top:
+            self.x = min(max(self.x, box.left + self.r), box.right - self.r)
+        if self.y + self.r > box.bottom:
+            self.vy *= -0.7                       # bounce, losing some energy
+            self.vx *= 0.95
+            self.y = box.bottom - self.r
+        if self.y - self.r < box.top:
             self.vy = abs(self.vy) * 0.8
-            self.y = VIEW.top + self.r
+            self.y = box.top + self.r
         self.age += dt
         return self.age < self.life
 
@@ -318,74 +422,109 @@ class App:
         self.screen = pygame.display.set_mode((W, H))
         self.sr = pygame.mixer.get_init()[0]
         self.clock = pygame.time.Clock()
-        self.f_title = pygame.font.Font(None, 54)
-        self.f = pygame.font.Font(None, 26)
-        self.f_small = pygame.font.Font(None, 22)
+        self.f_title = font(19, bold=True)
+        self.f = font(15)
+        self.f_small = font(13)
+        self.f_mono = font(14, mono=True)
+        self.f_mono_small = font(12, mono=True)
 
         self.player = Player(self.sr)
-        self.name, self.src_path = "Demo loop", None
-        self.player.load(make_demo(self.sr))
-        self.status = "Put on headphones and press Play (Space)."
-        self.exporting = None
-        self.trail, self.particles = [], []
-        self.ball_r, self.level_avg, self.last_block = 20.0, 0.0, None
         self.ffmpeg = find_ffmpeg()
-
-        x, bw = PANEL_X, 340
-        self.btn_open = Button((x, 120, bw, 44), "Open song…  (O)", self.open_dialog)
-        self.btn_play = Button((x, 176, 164, 44), "Play", self.player.toggle, primary=True)
-        self.btn_bypass = Button((x + 176, 176, 164, 44), "Compare original", self.toggle_bypass)
-        self.btn_wav = Button((x, 500, 164, 44), "Export WAV", lambda: self.export("wav"))
-        self.btn_mp3 = Button((x + 176, 500, 164, 44), "Export MP3", lambda: self.export("mp3"))
-        self.btn_mp3.enabled = bool(self.ffmpeg)
-        self.buttons = [self.btn_open, self.btn_play, self.btn_bypass, self.btn_wav, self.btn_mp3]
+        self.name, self.src_path = "Demo loop", None
+        self.status = "Headphones on, then press Space."
+        self.loading = None          # name of the file being opened
+        self.pending = None          # result handed back by the loading thread
+        self.exporting = None        # 0..1 while an export runs
+        self.trail, self.particles = [], []
+        self.ball_r, self.level_avg, self.last_block = 11.0, 0.0, None
+        self.ball = (VIEW.centerx, VIEW.centery, 0.0)
+        self.seeking = False
+        self._set_audio(make_demo(self.sr))
 
         eng = self.player.engine
-        self.sliders = [
-            Slider(x, 250, bw, "Seconds per lap", 2, 20, eng.lap, lambda v: f"{v:.1f} s", lambda v: setattr(eng, "lap", v)),
-            Slider(x, 330, bw, "Distance from head", 0.5, 5, eng.distance, lambda v: f"{v:.1f} m", lambda v: setattr(eng, "distance", v)),
-            Slider(x, 410, bw, "Reverb", 0, 0.8, eng.reverb, lambda v: f"{v * 100:.0f}%", lambda v: setattr(eng, "reverb", v)),
+        x = PANEL_X
+        self.btn_open = Button((W - 16 - 116, 12, 116, 34), "Open song…", self.open_dialog)
+        self.btn_play = PlayButton((x, 76, 64, 64), self.player)
+        self.switch = ModeSwitch((x + 80, 88, 280, 40), eng)
+        self.btn_wav = Button((x, 452, 172, 40), "Export WAV", lambda: self.export("wav"))
+        self.btn_mp3 = Button((x + 188, 452, 172, 40), "Export MP3", lambda: self.export("mp3"))
+        self.btn_mp3.enabled = bool(self.ffmpeg)
+        self.buttons = [self.btn_open, self.btn_play, self.switch, self.btn_wav, self.btn_mp3]
+
+        k1, k2, ky1, ky2 = x + 88, x + 272, 228, 356
+        self.knobs = [
+            Knob((k1, ky1), "Lap time", 2, 20, eng.lap, lambda v: f"{v:4.1f} s",
+                 lambda v: setattr(eng, "lap", v), 0.5),
+            Knob((k2, ky1), "Distance", 0.5, 5, eng.distance, lambda v: f"{v:3.1f} m",
+                 lambda v: setattr(eng, "distance", v), 0.1),
+            Knob((k1, ky2), "Reverb", 0, 0.8, eng.reverb, lambda v: f"{v * 100:3.0f} %",
+                 lambda v: setattr(eng, "reverb", v), 0.02),
+            Knob((k2, ky2), "Volume", 0, 2, eng.volume, lambda v: f"{v * 100:3.0f} %",
+                 lambda v: setattr(eng, "volume", v), 0.05),
         ]
-        self.seeking = False
         if path:
             self.load(path)
 
-    # ---- actions
-    def load(self, path):
-        self.status = f"Loading {os.path.basename(path)}…"
-        self.draw()
-        pygame.display.flip()
-        try:
-            audio = load_song(path, self.sr)
-        except Exception:
-            hint = "" if self.ffmpeg else " Install ffmpeg to open M4A/AAC files."
-            self.status = f"Couldn't open that file. Try MP3, WAV, OGG or FLAC.{hint}"
-            return
+    # ---- songs
+    def _set_audio(self, audio, peaks=None):
         self.player.load(audio)
+        if peaks is None:
+            peaks = waveform_peaks(audio, WAVE.w - 16)
+        h = WAVE.h - 20
+        self.wave_dim = pygame.Surface((WAVE.w - 16, h))
+        self.wave_lit = pygame.Surface((WAVE.w - 16, h))
+        self.wave_dim.fill(WELL)
+        self.wave_lit.fill(WELL)
+        mid = h / 2
+        for i, p in enumerate(peaks):
+            a = max(1.0, float(p) * (mid - 2))
+            pygame.draw.line(self.wave_dim, DIM, (i, mid - a), (i, mid + a))
+            pygame.draw.line(self.wave_lit, AMBER, (i, mid - a), (i, mid + a))
+
+    def load(self, path):
+        if self.loading:
+            return
+        self.loading = os.path.basename(path)
+        self.status = f"Opening {self.loading}…"
+
+        def work():
+            try:
+                audio = load_song(path, self.sr)
+                self.pending = ("ok", path, audio, waveform_peaks(audio, WAVE.w - 16))
+            except Exception:
+                self.pending = ("error", path, None, None)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _finish_load(self):
+        kind, path, audio, peaks = self.pending
+        self.pending, self.loading = None, None
+        if kind == "error" or audio is None or len(audio) == 0:
+            self.status = f"Couldn't open {os.path.basename(path)}. Try an MP3, WAV, M4A, OGG or FLAC file."
+            return
+        self._set_audio(audio, peaks)
         self.name, self.src_path = os.path.basename(path), path
-        self.status = "Loaded. Press Play (Space)."
+        self.status = "Ready. Press Space to play."
 
     def open_dialog(self):
         path = ask_open_file()
         if path:
             self.load(path)
-        else:
-            self.status = "No file chosen. You can also drag a song onto the window."
-
-    def toggle_bypass(self):
-        eng = self.player.engine
-        eng.bypass = not eng.bypass
-        self.btn_bypass.label = "Back to 8D" if eng.bypass else "Compare original"
 
     def export(self, fmt):
-        if self.exporting:
+        if self.exporting is not None or self.loading:
+            return
+        if fmt == "mp3" and not self.ffmpeg:
             return
         eng = self.player.engine
-        music = os.path.join(os.path.expanduser("~"), "Music")
-        folder = music if os.path.isdir(music) else os.path.expanduser("~")
-        base = os.path.splitext(self.src_path)[0] if self.src_path else os.path.join(folder, "8D Orbit demo")
-        out_path = f"{base} (8D).{fmt}"
-        audio, sr, settings = self.player.audio, self.sr, (eng.lap, eng.distance, eng.reverb)
+        if self.src_path:
+            base = os.path.splitext(self.src_path)[0]
+        else:
+            music = os.path.join(os.path.expanduser("~"), "Music")
+            base = os.path.join(music if os.path.isdir(music) else os.path.expanduser("~"), "8D Orbit demo")
+        out_path = free_path(base, fmt)
+        audio, sr = self.player.audio, self.sr
+        settings = (eng.lap, eng.distance, eng.reverb, eng.volume)
         self.exporting = 0.0
 
         def work():
@@ -397,8 +536,9 @@ class App:
                     with tempfile.TemporaryDirectory() as d:
                         tmp = os.path.join(d, "out.wav")
                         write_wav(tmp, result, sr)
-                        subprocess.run([self.ffmpeg, "-y", "-v", "error", "-i", tmp, "-b:a", "256k", out_path], check=True, **NO_WINDOW)
-                self.status = f"Saved: {out_path}"
+                        subprocess.run([self.ffmpeg, "-y", "-v", "error", "-i", tmp, "-b:a", "256k", out_path],
+                                       check=True, **NO_WINDOW)
+                self.status = f"Saved {out_path}"
             except Exception as e:
                 self.status = f"Export failed: {e}"
             finally:
@@ -406,7 +546,7 @@ class App:
 
         threading.Thread(target=work, daemon=True).start()
 
-    # ---- loop
+    # ---- main loop
     def run(self):
         while True:
             dt = self.clock.tick(60) / 1000
@@ -415,6 +555,8 @@ class App:
                     pygame.quit()
                     return
                 self.handle(ev)
+            if self.pending:
+                self._finish_load()
             self.player.update()
             self.step(dt)
             self.draw()
@@ -424,144 +566,141 @@ class App:
         p = self.player
         if ev.type == pygame.DROPFILE:
             self.load(ev.file)
-        elif ev.type == pygame.KEYDOWN:
-            keys = {pygame.K_SPACE: p.toggle, pygame.K_o: self.open_dialog, pygame.K_b: self.toggle_bypass,
-                    pygame.K_e: lambda: self.export("wav"),
-                    pygame.K_m: lambda: self.export("mp3") if self.ffmpeg else None,
-                    pygame.K_LEFT: lambda: p.seek(p.position() - 5), pygame.K_RIGHT: lambda: p.seek(p.position() + 5)}
+            return
+        if ev.type == pygame.KEYDOWN:
+            keys = {pygame.K_SPACE: p.toggle, pygame.K_o: self.open_dialog,
+                    pygame.K_b: lambda: setattr(p.engine, "bypass", not p.engine.bypass),
+                    pygame.K_e: lambda: self.export("wav"), pygame.K_m: lambda: self.export("mp3"),
+                    pygame.K_LEFT: lambda: p.seek(p.position() - 5),
+                    pygame.K_RIGHT: lambda: p.seek(p.position() + 5)}
             if ev.key in keys:
                 keys[ev.key]()
-        for s in self.sliders:
-            if s.handle(ev):
+            return
+        for k in self.knobs:
+            if k.handle(ev):
                 return
         if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
-            if SEEK.inflate(0, 24).collidepoint(ev.pos):
+            if WAVE.collidepoint(ev.pos):
                 self.seeking = True
-            else:
-                for b in self.buttons:
-                    if b.click(ev.pos):
-                        break
+                return
+            for b in self.buttons:
+                if b.click(ev.pos):
+                    return
         elif ev.type == pygame.MOUSEBUTTONUP and ev.button == 1 and self.seeking:
             self.seeking = False
-            f = min(1, max(0, (ev.pos[0] - SEEK.x) / SEEK.w))
-            p.seek(f * p.duration)
+            p.seek(self._wave_frac(ev.pos[0]) * p.duration)
+
+    def _wave_frac(self, x):
+        return min(1, max(0, (x - WAVE.x - 8) / (WAVE.w - 16)))
 
     def orbit_geometry(self):
-        c = (VIEW.centerx, VIEW.centery + 10)
-        radius = 120 + (self.player.engine.distance - 0.5) / 4.5 * 120
-        return c, radius
+        c = (VIEW.centerx, VIEW.centery + 6)
+        return c, 92 + (self.player.engine.distance - 0.5) / 4.5 * 88
 
     def step(self, dt):
         (cx, cy), R = self.orbit_geometry()
         th = self.player.phase()
         bx, by = cx + R * math.sin(th), cy - R * math.cos(th)
         lvl = self.player.level() if self.player.playing else 0.0
-        self.ball_r += ((18 + min(lvl, 0.5) * 60) - self.ball_r) * min(1, dt * 12)
-        # a loud hit throws out a burst of bouncing balls
+        self.ball_r += ((10 + min(lvl, 0.5) * 26) - self.ball_r) * min(1, dt * 12)
         cur = self.player.current
-        if cur and cur["start"] != self.last_block:      # check once per audio block
+        if cur and cur["start"] != self.last_block:          # once per audio block
             self.last_block = cur["start"]
-            if lvl > 0.03 and lvl > self.level_avg * 1.25 and len(self.particles) < 120:
-                self.particles += [Particle(bx, by, th) for _ in range(6)]
+            # only clear hits (a kick or a drop) throw out balls
+            if lvl > 0.06 and lvl > self.level_avg * 1.5 and len(self.particles) < 60:
+                self.particles += [Particle(bx, by, th) for _ in range(4)]
             self.level_avg += (lvl - self.level_avg) * 0.3
         self.particles = [q for q in self.particles if q.step(dt)]
-        self.trail.append((bx, by))
-        self.trail = self.trail[-36:]
+        self.trail = (self.trail + [(bx, by)])[-22:]
         self.ball = (bx, by, th)
 
+    # ---- drawing
     def draw(self):
         s, p = self.screen, self.player
-        s.fill(BG)
-        pygame.draw.rect(s, PANEL, (PANEL_X - 20, 0, W - PANEL_X + 20, H))
-        pygame.draw.line(s, LINE, (PANEL_X - 20, 0), (PANEL_X - 20, H))
-
-        # orbit view
-        (cx, cy), R = self.orbit_geometry()
-        for a in range(0, 360, 6):  # dashed circle
-            r1, r2 = math.radians(a), math.radians(a + 3)
-            pygame.draw.line(s, LINE, (cx + R * math.sin(r1), cy - R * math.cos(r1)), (cx + R * math.sin(r2), cy - R * math.cos(r2)), 2)
-        for txt, pos in (("FRONT", (cx, cy - R - 28)), ("BACK", (cx, cy + R + 28)), ("L", (cx - R - 28, cy)), ("R", (cx + R + 28, cy))):
-            t = self.f_small.render(txt, True, MUTED)
-            s.blit(t, t.get_rect(center=pos))
-        # head seen from above
-        for ex in (-52, 52):
-            pygame.draw.ellipse(s, HEAD, (cx + ex - 11, cy - 24, 22, 48))
-            pygame.draw.ellipse(s, LINE, (cx + ex - 11, cy - 24, 22, 48), 2)
-        pygame.draw.polygon(s, HEAD, [(cx - 10, cy - 54), (cx, cy - 72), (cx + 10, cy - 54)])
-        pygame.draw.ellipse(s, HEAD, (cx - 50, cy - 58, 100, 116))
-        pygame.draw.ellipse(s, LINE, (cx - 50, cy - 58, 100, 116), 2)
-
-        # particles, trail, ball
-        for q in self.particles:
-            a = 1 - q.age / q.life
-            col = tuple(int(BG[i] + (ACCENT[i] - BG[i]) * a) for i in range(3))
-            pygame.draw.circle(s, col, (int(q.x), int(q.y)), int(q.r))
-        for i, (tx, ty) in enumerate(self.trail):
-            a = i / len(self.trail) * 0.45
-            col = tuple(int(BG[k] + (ACCENT[k] - BG[k]) * a) for k in range(3))
-            pygame.draw.circle(s, col, (int(tx), int(ty)), int(6 + i * 0.3))
-        bx, by, th = self.ball
-        ball_col = MUTED if p.engine.bypass else ACCENT
-        pygame.draw.circle(s, ball_col, (int(bx), int(by)), int(self.ball_r))
-        pygame.draw.circle(s, ACCENT_DARK, (int(bx), int(by)), max(3, int(self.ball_r * 0.28)))
-
-        deg = int(math.degrees(th)) % 360
-        sides = ["front", "front-right", "right", "back-right", "back", "back-left", "left", "front-left"]
-        side = sides[int(((deg + 22.5) % 360) // 45)]
-        info = self.f_small.render(f"{deg:3d}°  ·  {side}  ·  {'original' if p.engine.bypass else '8D on'}", True, MUTED)
-        s.blit(info, (24, 20))
-
-        # seek bar
-        dur = max(p.duration, 1e-6)
-        pos = p.position()
-        if self.seeking:
-            pos = min(1, max(0, (pygame.mouse.get_pos()[0] - SEEK.x) / SEEK.w)) * dur
-        pygame.draw.rect(s, LINE, SEEK, border_radius=5)
-        pygame.draw.rect(s, ACCENT, (SEEK.x, SEEK.y, SEEK.w * pos / dur, SEEK.h), border_radius=5)
-        fmt = lambda t: f"{int(t // 60)}:{int(t % 60):02d}"
-        s.blit(self.f_small.render(fmt(pos), True, MUTED), (SEEK.x, SEEK.bottom + 10))
-        t = self.f_small.render(fmt(dur), True, MUTED)
-        s.blit(t, (SEEK.right - t.get_width(), SEEK.bottom + 10))
-
-        # panel
-        s.blit(self.f_title.render("8D", True, ACCENT), (PANEL_X, 28))
-        s.blit(self.f_title.render("Orbit", True, FG), (PANEL_X + 62, 28))
-        name = self.name if len(self.name) < 40 else self.name[:37] + "…"
-        s.blit(self.f_small.render(name, True, MUTED), (PANEL_X, 80))
-
-        self.btn_play.label = "Pause" if p.playing else "Play"
         mouse = pygame.mouse.get_pos()
+        s.fill(BG)
+
+        # title bar
+        blit_text(s, self.f_title, "8D Orbit", FG, (18, 16))
+        name = self.loading or self.name
+        if len(name) > 70:
+            name = name[:67] + "…"
+        blit_text(s, self.f, name, MUTED, (118, 19))
+
+        self.draw_orbit(s)
+        self.draw_wave(s)
+
+        # controls
         for b in self.buttons:
             b.draw(s, self.f, mouse)
-        for sl in self.sliders:
-            sl.draw(s, self.f, self.f_small)
-
+        for k in self.knobs:
+            k.draw(s, self.f_small, self.f_mono, mouse)
+        blit_text(s, self.f_small, "Space play  ·  B compare  ·  ← → skip 5 s", DIM, (PANEL_X, 150))
         if self.exporting is not None:
-            bar = pygame.Rect(PANEL_X, 556, 340, 6)
-            pygame.draw.rect(s, LINE, bar, border_radius=3)
-            pygame.draw.rect(s, ACCENT, (bar.x, bar.y, bar.w * self.exporting, bar.h), border_radius=3)
-            status = f"Exporting… {self.exporting * 100:.0f}%"
-        else:
-            status = self.status
-        y = 572
-        for line in wrap(status, self.f_small, 340):
-            s.blit(self.f_small.render(line, True, MUTED), (PANEL_X, y))
-            y += 18
+            bar = pygame.Rect(PANEL_X, 500, 360, 4)
+            pygame.draw.rect(s, WELL, bar)
+            pygame.draw.rect(s, AMBER, (bar.x, bar.y, bar.w * self.exporting, bar.h))
         if not self.ffmpeg:
-            s.blit(self.f_small.render("MP3 export needs ffmpeg installed.", True, LINE), (PANEL_X, H - 22))
+            blit_text(s, self.f_small, "MP3 export needs ffmpeg.", DIM, (PANEL_X + 188, 500))
 
+        # status line
+        status = f"Exporting… {self.exporting * 100:.0f}%" if self.exporting is not None else self.status
+        while self.f_small.size(status)[0] > W - 220 and len(status) > 4:
+            status = "…" + status[4:]
+        blit_text(s, self.f_small, status, MUTED, (18, H - 34))
 
-def wrap(text, font, width):
-    words, lines, cur = text.split(" "), [], ""
-    for w in words:
-        test = (cur + " " + w).strip()
-        if font.size(test)[0] <= width:
-            cur = test
-        else:
-            if cur:
-                lines.append(cur)
-            cur = w
-    return lines + [cur] if cur else lines
+    def draw_orbit(self, s):
+        p = self.player
+        pygame.draw.rect(s, WELL, VIEW, border_radius=6)
+        (cx, cy), R = self.orbit_geometry()
+        # ring with a tick every 15°, longer at the four sides
+        pygame.draw.circle(s, (44, 45, 48), (cx, cy), R, 1)
+        for deg in range(0, 360, 15):
+            a = math.radians(deg)
+            ln = 10 if deg % 90 == 0 else 5
+            c = MUTED if deg % 90 == 0 else LINE
+            pygame.draw.line(s, c, (cx + (R - ln) * math.sin(a), cy - (R - ln) * math.cos(a)),
+                             (cx + R * math.sin(a), cy - R * math.cos(a)), 1)
+        for txt, pos in (("FRONT", (cx, cy - R - 16)), ("BACK", (cx, cy + R + 16)),
+                         ("L", (cx - R - 16, cy)), ("R", (cx + R + 16, cy))):
+            blit_text(s, self.f_mono_small, txt, DIM, pos, "center")
+        # listener, seen from above (nose points to the front)
+        for ex in (-33, 33):
+            pygame.draw.ellipse(s, RAISED, (cx + ex - 6, cy - 12, 12, 24))
+        pygame.draw.polygon(s, RAISED, [(cx - 7, cy - 28), (cx, cy - 39), (cx + 7, cy - 28)])
+        pygame.draw.circle(s, RAISED, (cx, cy), 30)
+        pygame.draw.circle(s, LINE, (cx, cy), 30, 1)
+
+        lit = AMBER if not p.engine.bypass else MUTED
+        for q in self.particles:
+            pygame.draw.circle(s, mix(WELL, lit, 1 - q.age / q.life), (q.x, q.y), q.r)
+        for i, (tx, ty) in enumerate(self.trail):
+            pygame.draw.circle(s, mix(WELL, lit, i / len(self.trail) * 0.4), (tx, ty), 3 + i * 0.15)
+        bx, by, th = self.ball
+        pygame.draw.circle(s, lit, (bx, by), self.ball_r)
+
+        deg = int(math.degrees(th)) % 360
+        sides = ["front", "front right", "right", "back right", "back", "back left", "left", "front left"]
+        side = sides[int(((deg + 22.5) % 360) // 45)]
+        blit_text(s, self.f_mono_small, f"{deg:03d}°  {side}", MUTED, (VIEW.x + 14, VIEW.y + 12))
+        if p.engine.bypass:
+            blit_text(s, self.f_mono_small, "ORIGINAL  (8D off)", AMBER, (VIEW.right - 14, VIEW.y + 12), "topright")
+
+    def draw_wave(self, s):
+        p = self.player
+        pygame.draw.rect(s, WELL, WAVE, border_radius=6)
+        dur = max(p.duration, 1e-6)
+        pos = self._wave_frac(pygame.mouse.get_pos()[0]) * dur if self.seeking else p.position()
+        x0, y0 = WAVE.x + 8, WAVE.y + 10
+        px = int((WAVE.w - 16) * min(pos / dur, 1))
+        s.blit(self.wave_dim, (x0, y0))
+        s.blit(self.wave_lit, (x0, y0), pygame.Rect(0, 0, px, self.wave_lit.get_height()))
+        pygame.draw.line(s, FG, (x0 + px, WAVE.y + 6), (x0 + px, WAVE.bottom - 6), 2)
+        if WAVE.collidepoint(pygame.mouse.get_pos()) and not self.seeking:
+            hx = pygame.mouse.get_pos()[0]
+            pygame.draw.line(s, LINE, (hx, WAVE.y + 6), (hx, WAVE.bottom - 6), 1)
+        fmt = lambda t: f"{int(t // 60)}:{int(t % 60):02d}"
+        blit_text(s, self.f_mono, f"{fmt(pos)} / {fmt(dur)}", MUTED, (W - 18, H - 34), "topright")
 
 
 if __name__ == "__main__":
