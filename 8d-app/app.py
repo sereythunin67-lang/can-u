@@ -40,6 +40,25 @@ HEAD = (30, 44, 53)
 CHUNK_SEC = 0.2
 
 
+# ---------------------------------------------------------------- helpers
+FROZEN = getattr(sys, "frozen", False)          # True when running as the built .exe
+HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+# keep ffmpeg from flashing a console window on Windows
+NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+
+
+def find_ffmpeg():
+    """ffmpeg on PATH, or the copy bundled with the imageio-ffmpeg package (included in the .exe)."""
+    ff = shutil.which("ffmpeg")
+    if ff:
+        return ff
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return None
+
+
 # ---------------------------------------------------------------- audio I/O
 def load_song(path, sr):
     """Decode any audio file to float32 stereo at the mixer's sample rate."""
@@ -50,11 +69,11 @@ def load_song(path, sr):
             arr = np.stack([arr, arr], axis=1)
         return (arr[:, :2].astype(np.float32) / 32768.0)
     except Exception:
-        ff = shutil.which("ffmpeg")
+        ff = find_ffmpeg()
         if not ff:
             raise
         raw = subprocess.run([ff, "-v", "error", "-i", path, "-f", "s16le", "-ac", "2", "-ar", str(sr), "-"],
-                             capture_output=True, check=True).stdout
+                             capture_output=True, check=True, **NO_WINDOW).stdout
         return np.frombuffer(raw, np.int16).reshape(-1, 2).astype(np.float32) / 32768.0
 
 
@@ -67,8 +86,24 @@ def write_wav(path, audio, sr):
         w.writeframes(data.tobytes())
 
 
+AUDIO_TYPES = [("Audio", "*.mp3 *.wav *.ogg *.flac *.m4a *.aac"), ("All files", "*.*")]
+
+
 def ask_open_file():
-    """Native file picker in a separate process (keeps Tk away from pygame's window)."""
+    """Native file picker. From source it runs in a separate process (keeps Tk away from pygame's
+    window on macOS); the Windows .exe can't relaunch Python, so it opens the picker in-process."""
+    if FROZEN:
+        try:
+            import tkinter
+            from tkinter import filedialog
+            root = tkinter.Tk()
+            root.withdraw()
+            root.attributes("-topmost", True)
+            path = filedialog.askopenfilename(title="Choose a song", filetypes=AUDIO_TYPES, parent=root)
+            root.destroy()
+            return path or None
+        except Exception:
+            return None
     code = ("import tkinter as t, tkinter.filedialog as f; r=t.Tk(); r.withdraw(); "
             "print(f.askopenfilename(title='Choose a song', filetypes=[('Audio','*.mp3 *.wav *.ogg *.flac *.m4a *.aac'),('All files','*.*')]))")
     try:
@@ -276,6 +311,10 @@ class App:
         pygame.mixer.pre_init(44100, -16, 2, 1024)
         pygame.init()
         pygame.display.set_caption("8D Orbit")
+        try:
+            pygame.display.set_icon(pygame.image.load(os.path.join(HERE, "icon.png")))
+        except Exception:
+            pass
         self.screen = pygame.display.set_mode((W, H))
         self.sr = pygame.mixer.get_init()[0]
         self.clock = pygame.time.Clock()
@@ -290,7 +329,7 @@ class App:
         self.exporting = None
         self.trail, self.particles = [], []
         self.ball_r, self.level_avg, self.last_block = 20.0, 0.0, None
-        self.ffmpeg = shutil.which("ffmpeg")
+        self.ffmpeg = find_ffmpeg()
 
         x, bw = PANEL_X, 340
         self.btn_open = Button((x, 120, bw, 44), "Open song…  (O)", self.open_dialog)
@@ -342,7 +381,9 @@ class App:
         if self.exporting:
             return
         eng = self.player.engine
-        base = os.path.splitext(self.src_path)[0] if self.src_path else os.path.join(os.getcwd(), "demo")
+        music = os.path.join(os.path.expanduser("~"), "Music")
+        folder = music if os.path.isdir(music) else os.path.expanduser("~")
+        base = os.path.splitext(self.src_path)[0] if self.src_path else os.path.join(folder, "8D Orbit demo")
         out_path = f"{base} (8D).{fmt}"
         audio, sr, settings = self.player.audio, self.sr, (eng.lap, eng.distance, eng.reverb)
         self.exporting = 0.0
@@ -356,7 +397,7 @@ class App:
                     with tempfile.TemporaryDirectory() as d:
                         tmp = os.path.join(d, "out.wav")
                         write_wav(tmp, result, sr)
-                        subprocess.run([self.ffmpeg, "-y", "-v", "error", "-i", tmp, "-b:a", "256k", out_path], check=True)
+                        subprocess.run([self.ffmpeg, "-y", "-v", "error", "-i", tmp, "-b:a", "256k", out_path], check=True, **NO_WINDOW)
                 self.status = f"Saved: {out_path}"
             except Exception as e:
                 self.status = f"Export failed: {e}"
