@@ -1,0 +1,23 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+@font-face{font-family:Moul;src:url(/node_modules/@fontsource/moul/files/moul-khmer-400-normal.woff2)}
+@font-face{font-family:Moul;src:url(/node_modules/@fontsource/moul/files/moul-latin-400-normal.woff2);unicode-range:U+0000-00FF}
+@font-face{font-family:NSK;font-weight:700;src:url(/node_modules/@fontsource/noto-sans-khmer/files/noto-sans-khmer-khmer-700-normal.woff2)}
+@font-face{font-family:NSK;font-weight:700;src:url(/node_modules/@fontsource/noto-sans-khmer/files/noto-sans-khmer-latin-700-normal.woff2);unicode-range:U+0000-00FF}
+html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:transparent}
+.full{width:1920px;height:1080px;display:flex;flex-direction:column;align-items:center;justify-content:center;
+ background:radial-gradient(ellipse at 50% 45%,#3a1466 0%,#14072a 45%,#05020a 100%);position:relative;color:#fff;font-family:NSK}
+.full:before{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.03) 2px,transparent 2px),linear-gradient(90deg,rgba(255,255,255,.03) 2px,transparent 2px);background-size:48px 48px}
+.frame{position:absolute;inset:40px;border:6px solid #d4a017;box-shadow:0 0 30px #b070ff88,inset 0 0 30px #b070ff55}
+.k{font-family:Moul;color:#f8d74a;font-size:64px;letter-spacing:2px;text-shadow:0 0 24px #ff9a2088,4px 4px 0 #3a1a00;margin:0 0 30px}
+.t{font-family:NSK;font-weight:700;font-size:96px;text-align:center;line-height:1.5;text-shadow:0 0 30px #b070ff,5px 5px 0 #000;padding:0 140px}
+.s{font-size:48px;color:#d8c8ff;margin-top:30px;text-align:center;padding:0 160px;line-height:1.6}
+.meter{margin-top:46px;display:flex;gap:14px}.meter i{width:70px;height:34px;background:#2a1640;border:3px solid #d4a017}.meter i.on{background:#f8d74a;box-shadow:0 0 16px #f8d74a}
+.lt{position:absolute;left:120px;right:120px;bottom:90px;padding:34px 50px;background:linear-gradient(90deg,#14072aee,#3a1466dd);border-left:14px solid #d4a017;
+ font-family:NSK;font-weight:700;color:#fff;font-size:56px;line-height:1.55;box-shadow:0 0 40px #000}
+.lt b{display:block;font-family:Moul;font-weight:400;color:#f8d74a;font-size:36px;margin-bottom:8px}
+</style></head><body><div id=root></div><script>
+const p=JSON.parse(decodeURIComponent(location.hash.slice(1)));const r=document.getElementById('root');
+if(p.type==='lt'){r.innerHTML=`<div class=lt><b>${p.who}</b>${p.text}</div>`;}
+else{r.innerHTML=`<div class=full><div class=frame></div>${p.k?`<div class=k>${p.k}</div>`:''}<div class=t>${p.t}</div>${p.s?`<div class=s>${p.s}</div>`:''}${p.m!=null?`<div class=meter>${[0,1,2,3,4].map(i=>`<i class="${i<p.m?'on':''}"></i>`).join('')}</div>`:''}</div>`;}
+document.fonts.ready.then(()=>window.ready=true);
+</script></body></html>

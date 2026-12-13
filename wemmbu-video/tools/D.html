@@ -1,0 +1,22 @@
+<!DOCTYPE html><html><head><style>html,body{margin:0;background:#000;overflow:hidden}</style><script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script></head><body><script type="module">
+import {THREE,setup,pix,mat,block,cuboid,character,signTex,particles,ease,shake,sun,rnd,PAL} from "/lib.js";
+const {scene,camera,composer,bokeh}=setup({bg:0x050102,fog:0x1a0306,fogD:0.04,exposure:1.35,aperture:0.0002});
+for(let x=-8;x<=8;x++)for(let z=-8;z<=8;z++)block(scene,x,-0.5,z,rnd()<0.06?mat('crying',{emis:1}):mat('blackstone'));
+const posts=[[-3.2,0],[3.2,0]];posts.forEach(([x,z])=>{for(let y=0;y<6;y++)block(scene,x,y+0.5,z-0.6,mat('netherite',{rough:0.5,metal:0.6}));});
+const ag=character({skin:['#6b5a52','#5e4f48'],hood:['#1c1719','#231d20'],body:['#3b3437','#322c2f'],legs:['#2a2427','#322c2f'],arms:['#3b3437'],glowEyes:0xffffff,eyeWhite:'#ffffff',pupil:'#ffffff',brow:'#000000',armor:true});
+ag.scale.setScalar(2.2);scene.add(ag);const U=ag.userData;U.armL.rotation.z=1.15;U.armR.rotation.z=-1.15;
+const linkM=mat('iron',{rough:0.3,metal:0.9});const chains=[];
+posts.forEach(([x],side)=>{const g=new THREE.Group();scene.add(g);chains.push({g,x,side});for(let i=0;i<14;i++){const l=new THREE.Mesh(new THREE.BoxGeometry(0.18,0.08,i%2?0.08:0.18),linkM);l.castShadow=true;g.add(l);}});
+const red=new THREE.PointLight(0xff2030,25,14,2);red.position.set(0,1,4);scene.add(red);
+scene.add(new THREE.AmbientLight(0x502030,0.6));sun(scene,{color:0xffffff,int:1.6,pos:[0,16,2],size:8});
+const pt=particles(scene,350,{color:0xff6060,size:0.05,box:[30,14,30]});
+window.DUR=7;
+window.renderFrame=t=>{const u=ease(Math.min(1,t/DUR));
+ const breathe=Math.sin(t*1.8)*0.03;ag.position.y=breathe;U.head.rotation.x=THREE.MathUtils.lerp(0.55,-0.05,ease(Math.min(1,Math.max(0,(t-3.5)/2))));
+ U.armL.rotation.z=1.15+Math.sin(t*1.8)*0.03;U.armR.rotation.z=-1.15-Math.sin(t*1.8)*0.03;
+ chains.forEach(({g,x,side})=>{const hand=new THREE.Vector3();(side?U.armR:U.armL).children[0].getWorldPosition(hand);const end=new THREE.Vector3(x,4.4,-0.3);
+  g.children.forEach((l,i)=>{const f=i/(g.children.length-1);l.position.lerpVectors(hand,end,f);l.position.y-=Math.sin(f*Math.PI)*0.25;l.lookAt(end);});});
+ red.intensity=22+Math.sin(t*3)*4;pt(t);
+ const R=THREE.MathUtils.lerp(15,5.2,u);const [sx,sy]=shake(t,0.014);camera.position.set(sx+Math.sin(t*0.2)*0.4,THREE.MathUtils.lerp(1.2,3.6,u)+sy,R);
+ const tgt=new THREE.Vector3(0,THREE.MathUtils.lerp(2.6,3.9,u),0);camera.lookAt(tgt);bokeh.uniforms.focus.value=camera.position.distanceTo(tgt);composer.render();};
+window.ready=true;</script></body></html>

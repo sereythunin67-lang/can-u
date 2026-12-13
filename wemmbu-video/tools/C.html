@@ -1,0 +1,20 @@
+<!DOCTYPE html><html><head><style>html,body{margin:0;background:#000;overflow:hidden}</style><script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script></head><body><script type="module">
+import {THREE,setup,pix,mat,block,cuboid,character,signTex,particles,ease,shake,sun,rnd,PAL} from "/lib.js";
+const {scene,camera,composer,bokeh}=setup({bg:0x0a0302,fog:0x2a0a04,fogD:0.035,exposure:1.25,aperture:0.0002});
+for(let x=-12;x<=12;x++)for(let z=-12;z<=12;z++){const r=Math.hypot(x,z);if(r<3.6)block(scene,x,-0.5,z,mat("blackstone"));else if(r<11.5)block(scene,x,-0.9,z,mat('lava',{emis:1.6}));}
+for(let x=-1;x<=1;x++)for(let z=-1;z<=1;z++)block(scene,x,0.5,z,mat('gold',{emis:0.2,rough:0.35,metal:0.7}));
+const A=new THREE.Group();A.position.y=1;scene.add(A);const im=mat('netherite',{rough:0.35,metal:0.8});
+cuboid(A,0,0.4,0,2.4,0.8,1.6,im);cuboid(A,0,1.1,0,1.0,0.8,0.8,im);cuboid(A,0,1.9,0,3.2,0.8,1.4,im);cuboid(A,1.9,2.05,0,0.8,0.5,0.9,im);
+const pil=[];for(let i=0;i<6;i++){const a=i/6*6.283;const g=new THREE.Group();g.position.set(Math.cos(a)*13,-1,Math.sin(a)*13);scene.add(g);for(let y=0;y<7;y++)block(g,0,y,0,mat('blackstone'));block(g,0,7,0,mat('crying',{emis:2}));pil.push(g);}
+const N=260,sp=new Float32Array(N*3),sd=[];for(let i=0;i<N;i++)sd.push([rnd()*6.28,1.5+rnd()*3,2+rnd()*3,rnd()*1.2]);
+const sg=new THREE.BufferGeometry();sg.setAttribute('position',new THREE.BufferAttribute(sp,3));scene.add(new THREE.Points(sg,new THREE.PointsMaterial({color:0xffb040,size:0.09,transparent:true,depthWrite:false})));
+const fl=new THREE.PointLight(0xff8020,40,20,2);fl.position.set(0,4,0);scene.add(fl);
+scene.add(new THREE.AmbientLight(0x603020,0.7));sun(scene,{color:0xffb080,int:1.4,pos:[-6,14,6]});
+window.DUR=7;
+window.renderFrame=t=>{const u=ease(Math.min(1,t/DUR));
+ for(let i=0;i<N;i++){const [a,v,up,o]=sd[i];const tt=(t+o)%1.2;sp[i*3]=Math.cos(a)*v*tt;sp[i*3+1]=4.1+up*tt-4.9*tt*tt;sp[i*3+2]=Math.sin(a)*v*tt;}sg.attributes.position.needsUpdate=true;
+ fl.intensity=34+Math.sin(t*11)*6+Math.sin(t*23)*3;
+ const ang=THREE.MathUtils.lerp(0.9,-0.5,u),R=THREE.MathUtils.lerp(17,8.5,u);const [sx,sy]=shake(t,0.02);
+ camera.position.set(Math.sin(ang)*R+sx,THREE.MathUtils.lerp(0.6,4.2,u)+sy,Math.cos(ang)*R);const tgt=new THREE.Vector3(0,2.4,0);camera.lookAt(tgt);
+ bokeh.uniforms.focus.value=camera.position.distanceTo(tgt);composer.render();};
+window.ready=true;</script></body></html>
