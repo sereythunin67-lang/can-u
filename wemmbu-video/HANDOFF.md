@@ -13,6 +13,11 @@ The user makes Khmer-language Minecraft SMP theory videos. This folder has every
   - Cards: `node cards.cjs`, which reads `cards.json` and renders `card.html` with Khmer fonts from @fontsource
   - `gwatch.py`: asks Gemini about a YouTube URL (key read from `~/.config/watch/.env`, `GEMINI_API_KEY=`). Optional start/end offsets for long videos.
 
+## Channel branding
+- Channel name: **My Unstable SMP Fan**
+- `branding/profile-picture.png` (with name banner), `branding/profile-picture-no-text.png`, `branding/watermark.png` (1920×1080 transparent, bottom-right logo and name)
+- Watermark is already burned into `scenes/` and `cards/`. On the final video, overlay it over the whole thing: `ffmpeg -i final.mp4 -i branding/watermark.png -filter_complex overlay -c:a copy final_wm.mp4`
+
 ## Next job: make the finished video
 1. Footage: the user has Wemmbu's full video (about 3–4 hours) in `C:\Users\Admin\Downloads\Telegram Desktop`. Check that it includes the ending (Halastair's apprentice offer at about 3:56–3:59).
 2. Get the user's ElevenLabs voiceover MP3s (one per section is easiest).

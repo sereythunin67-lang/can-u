@@ -1,0 +1,17 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+@font-face{font-family:NSK;font-weight:700;src:url(/node_modules/@fontsource/noto-sans-khmer/files/noto-sans-khmer-latin-700-normal.woff2)}
+@font-face{font-family:Moul;src:url(/node_modules/@fontsource/moul/files/moul-latin-400-normal.woff2)}
+html,body{margin:0;background:transparent;overflow:hidden}
+.pfp{width:1080px;height:1080px;position:relative;background:url(/pfp_sq.png) center/cover}
+.pfp .rib{position:absolute;left:50%;transform:translateX(-50%);bottom:120px;padding:14px 46px;background:linear-gradient(90deg,#d4a017,#f8d74a,#d4a017);
+ border:6px solid #3a1a00;box-shadow:0 8px 0 #3a1a00,0 0 40px #b070ff;font-family:NSK;font-weight:700;font-size:58px;color:#2a0a40;white-space:nowrap;letter-spacing:1px}
+.wm{position:absolute;right:40px;bottom:34px;display:flex;align-items:center;gap:14px;opacity:.78}
+.wm img{width:78px;height:78px;border-radius:50%;border:4px solid #f8d74a;box-shadow:0 0 12px #000}
+.wm span{font-family:NSK;font-weight:700;font-size:34px;color:#fff;text-shadow:0 2px 6px #000,0 0 12px #6a2bd1}
+.wm b{color:#f8d74a}
+</style></head><body><div id=r></div><script>
+const m=location.hash.slice(1);const r=document.getElementById('r');
+if(m==='pfp')r.innerHTML='<div class=pfp><div class=rib>MY UNSTABLE SMP FAN</div></div>';
+if(m==='wm'){document.body.style.width='1920px';document.body.style.height='1080px';r.innerHTML='<div class=wm><img src="/pfp_sq.png"><span>My <b>Unstable SMP</b> Fan</span></div>';}
+document.fonts.ready.then(()=>setTimeout(()=>window.ready=true,300));
+</script></body></html>

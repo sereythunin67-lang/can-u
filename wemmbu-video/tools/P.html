@@ -1,0 +1,31 @@
+<!DOCTYPE html><html><head><style>html,body{margin:0;background:#000;overflow:hidden}</style><script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script></head><body><script type="module">
+import {THREE,setup,mat,block,cuboid,character,particles,rnd} from "/lib.js";
+const {scene,camera,composer,bokeh}=setup({bg:0x12052a,fog:0x2a0f55,fogD:0.025,exposure:1.4,bloom:[0.6,0.5,0.7],aperture:0.0003,maxblur:0.014});
+// mascot: detective fan
+const m=character({skin:['#e8b48c','#dfa982','#eebd96'],hair:'#2b1a10',body:['#6a2bd1','#5d22bd','#7433e0'],arms:['#6a2bd1','#5d22bd'],legs:['#22223a','#1c1c30'],
+ brow:'#2b1a10',eyeWhite:'#ffffff',pupil:'#1a8cff',mouth:'#8a3b2a'});
+m.scale.setScalar(2.6);scene.add(m);const U=m.userData,px=1/16;
+// detective hat
+const hat=new THREE.MeshStandardMaterial({color:0x5a3a22,roughness:0.8});const band=new THREE.MeshStandardMaterial({color:0xd4a017,emissive:0xd4a017,emissiveIntensity:0.4});
+cuboid(U.head,0,8.6*px,0,12*px,1.2*px,12*px,hat);cuboid(U.head,0,11*px,0,8.4*px,4*px,8.4*px,hat);cuboid(U.head,0,9.6*px,0,8.6*px,1.2*px,8.6*px,band);
+// magnifying glass in right hand
+U.armR.rotation.set(-0.8,0,-0.15);
+const g=new THREE.Group();U.armR.add(g);g.position.set(0,-13*px,0.5*px);g.rotation.set(1.25,0,-0.75);
+const wood=new THREE.MeshStandardMaterial({color:0x7a4a20,roughness:0.7}),gold=mat('gold',{emis:0.3,rough:0.35,metal:0.7});
+cuboid(g,0,3*px,0,1.6*px,6*px,1.6*px,wood);const ring=new THREE.Group();ring.position.y=10*px;g.add(ring);
+cuboid(ring,0,4*px,0,8*px,1.4*px,1.4*px,gold);cuboid(ring,0,-4*px,0,8*px,1.4*px,1.4*px,gold);cuboid(ring,4*px,0,0,1.4*px,8*px,1.4*px,gold);cuboid(ring,-4*px,0,0,1.4*px,8*px,1.4*px,gold);
+const lens=new THREE.Mesh(new THREE.BoxGeometry(6.6*px,6.6*px,0.4*px),new THREE.MeshStandardMaterial({color:0x7ad8ff,emissive:0x3ab8ff,emissiveIntensity:0.55,transparent:true,opacity:0.55}));ring.add(lens);
+U.armL.rotation.set(0.15,0,0.15);U.head.rotation.set(-0.05,-0.18,0.04);m.rotation.y=0.22;
+// floating blocks around
+const blocks=[['crying',1.3],['gold',0.2],['blackstone',0],['lava',1.4],['crying',1.3],['deepslate',0]];
+for(let i=0;i<14;i++){const [n,e]=blocks[i%blocks.length];const a=rnd()*6.28,R=3.5+rnd()*5;const b=block(scene,Math.cos(a)*R,1+rnd()*6,-2-rnd()*6+Math.sin(a)*2,mat(n,e?{emis:e}:{}),0.5+rnd()*0.6);b.rotation.set(rnd()*3,rnd()*3,0);}
+const pt=particles(scene,400,{size:0.06});pt(3);
+scene.add(new THREE.AmbientLight(0x9a80ff,1.0));
+const key=new THREE.DirectionalLight(0xfff0e0,2.8);key.position.set(4,8,9);key.castShadow=true;scene.add(key);
+const rim=new THREE.DirectionalLight(0x8a4cff,4);rim.position.set(-7,6,-6);scene.add(rim);const rim2=new THREE.DirectionalLight(0x30c8ff,2.5);rim2.position.set(7,3,-5);scene.add(rim2);
+const ll=new THREE.PointLight(0x3ab8ff,3,4,2);scene.add(ll);
+window.DUR=1;
+window.renderFrame=t=>{const lp=new THREE.Vector3();lens.getWorldPosition(lp);ll.position.copy(lp);
+ camera.position.set(0.6,4.1,9.6);const tgt=new THREE.Vector3(0.35,3.6,0);camera.lookAt(tgt);bokeh.uniforms.focus.value=camera.position.distanceTo(tgt);composer.render();};
+window.ready=true;
+</script></body></html>
